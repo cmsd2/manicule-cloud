@@ -66,4 +66,7 @@ elif [ -e /run/manicule-code-changed ]; then
 else
   systemctl start lean-server.service
 fi
+# Build lean_search's index if this version has none (about 8 minutes);
+# does nothing otherwise
+systemctl start --no-block lean-index.service
 systemctl start lean-idle.timer

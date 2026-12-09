@@ -1,8 +1,9 @@
-"""The instance's HTTP server: GET /health, POST /check, POST /verify.
+"""The instance's HTTP server: GET /health, POST /check, /verify and /search.
 
 Reachable only from the forwarder Lambda (the instance's security group).
 One REPL for the default imports, started at boot once their files are in
-memory; one for all of Mathlib, started on first use.  Every request
+memory; one for all of Mathlib, started on first use.  /search reads the
+name index (search.py) and doesn't wait for the REPLs.  Every request
 touches the activity file the idle timer reads.
 """
 
@@ -16,7 +17,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from . import checks, paths
+from . import checks, paths, search
 from .repl import Repl, ReplError
 
 log = logging.getLogger("lean_server")
@@ -81,7 +82,31 @@ class Service:
                 self.error = None
             time.sleep(1 if state != "ready" else 5)
 
+    def search_state(self) -> str:
+        """ready, building, or unavailable (not built for this version)."""
+        try:
+            built = paths.read(paths.INDEX_VERSION)
+        except OSError:
+            built = None
+        if built == self.configured_version() and os.path.exists(paths.INDEX):
+            return "ready"
+        return "building" if os.path.exists(paths.INDEX_BUILDING) else "unavailable"
+
     # -- requests ------------------------------------------------------
+
+    def run_search(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if self.state() == "installing":
+            return 503, {"error": "the service is installing", "state": "installing"}
+        index_state = self.search_state()
+        if index_state == "building":
+            return 503, {"error": "the search index is being built", "state": "indexing"}
+        if index_state != "ready":
+            return 503, {"error": "the search index isn't built; see the instance's index log", "state": "failed"}
+        try:
+            queries, limit = search.parse(body)
+        except search.Refused as err:
+            return 400, {"error": str(err)}
+        return 200, {"results": search.Index(paths.INDEX).search(queries, limit)}
 
     def run_check(self, body: dict[str, Any]) -> dict[str, Any]:
         repl = self.full if body.get("full_mathlib") else self.default
@@ -121,7 +146,13 @@ def make_handler(service: Service) -> type[BaseHTTPRequestHandler]:
             touch_activity()
             if self.path == "/health":
                 self.reply(
-                    200, {"state": service.state(), "version": service.configured_version(), "error": service.error}
+                    200,
+                    {
+                        "state": service.state(),
+                        "version": service.configured_version(),
+                        "error": service.error,
+                        "search": service.search_state(),
+                    },
                 )
             else:
                 self.reply(404, {"error": "not found"})
@@ -135,6 +166,9 @@ def make_handler(service: Service) -> type[BaseHTTPRequestHandler]:
                 body = json.loads(self.rfile.read(length) or b"{}")
             except ValueError:
                 return self.reply(400, {"error": "the body isn't JSON"})
+            if self.path == "/search":
+                # No lock: answers while a check runs
+                return self.reply(*service.run_search(body))
             if self.path not in ("/check", "/verify"):
                 return self.reply(404, {"error": "not found"})
             state = service.state()

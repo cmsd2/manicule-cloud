@@ -1,7 +1,7 @@
 # Lean service API, for client implementers
 
 This document specifies how a client calls the manicule-cloud Lean service:
-the transport, authentication, the three tools, their results and errors,
+the transport, authentication, the four tools, their results and errors,
 and how a client should handle the service starting and stopping. It is
 written for implementing the client in Manicule (Swift, Apple frameworks
 only, no third-party packages), but applies to any client.
@@ -21,6 +21,8 @@ code against Mathlib:
   and the goals left at each `sorry`.
 - `lean_verify`: does this proof prove exactly this statement, using no
   `sorry` and no axioms beyond Lean's standard three?
+- `lean_search`: which Mathlib names contain these fragments? Returns each
+  name with its statement, in milliseconds.
 - `lean_status`: is the service ready? Also starts it.
 
 It runs on a server that is stopped while idle. **The first request after a
@@ -162,7 +164,7 @@ Follow it with the notification `{"jsonrpc": "2.0", "method":
 {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
 ```
 
-Returns `result.tools`: the three tools of section 6, each with `name`,
+Returns `result.tools`: the four tools of section 6, each with `name`,
 `description` and `inputSchema` (JSON Schema). The descriptions are written
 for language models and can be passed to them as tool descriptions.
 
@@ -203,6 +205,7 @@ Result (`structuredContent`):
 |---|---|---|
 | `state` | string | `stopped`, `starting`, `stopping`, `installing`, `ready` or `failed` |
 | `detail` | string, optional | For `failed`, the server's reason (for example "Importing failed: …"); otherwise a note such as "Started the instance" |
+| `search` | string, only with `ready` | Whether `lean_search` can answer: `ready`, `building` (the index is being built, about 10 minutes after an install or upgrade) or `unavailable` (it wasn't built; the deployment's owner is alerted) |
 
 - `starting`: the server is booting or loading Lean (15 to 30 seconds).
 - `stopping`: it is shutting down after being idle; call again in a few
@@ -212,6 +215,48 @@ Result (`structuredContent`):
 - `failed`: the service is broken. `detail` says why, in the server's
   words; show it to the user as a technical detail. The deployment's owner is
   alerted. The server retries a failed start once a minute.
+
+### lean_search
+
+Finds names in the default imports (Mathlib.Tactic and
+Mathlib.Analysis.SpecialFunctions.Integrals.Basic), such as lemmas to use in
+a proof. It reads a prebuilt index, takes milliseconds, and doesn't wait for
+a check that is running. A client can tell a deployment has it from
+`tools/list`.
+
+Arguments:
+
+```json
+{"queries": [["int", "even", "pow"], ["dvd_of_dvd_pow"]], "limit": 25}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `queries` | array of 1 to 10 queries | Each query is an array of 1 to 4 fragments, each 1 to 64 characters from `A-Z a-z 0-9 _ . '` |
+| `limit` | integer, optional | Results per query, 1 to 100; default 25 |
+
+A name matches a query when it contains every fragment, ignoring case, as a
+plain substring (`_` and `.` are literal). Fragments of three or more
+characters are fastest; a query of only one- or two-character fragments
+takes about 0.1 seconds.
+
+Result (`structuredContent`):
+
+```json
+{"results": [
+  ["Int.even_pow : ∀ {m : ℤ} {n : ℕ}, Even (m ^ n) ↔ Even m ∧ n ≠ 0", "Int.even_pow' : …"],
+  ["Prime.dvd_of_dvd_pow : …", "Nat.Prime.dvd_of_dvd_pow : ∀ {p m n : ℕ}, Nat.Prime p → p ∣ m ^ n → p ∣ m"]
+]}
+```
+
+One list per query, in the order given: shortest names first, then
+alphabetical, at most `limit` entries. Each entry is `name : statement`, the
+statement on one line and cut at 400 characters (ending in `…` when cut). A
+query with no matches gives an empty list.
+
+The index holds every public constant of the default imports (about 267,000),
+skipping Lean's internal and auxiliary names. It doesn't cover the rest of
+Mathlib: a name found only with `full_mathlib` won't appear.
 
 ### lean_check
 
@@ -320,7 +365,8 @@ default) and started by the next request.
    more often than every 5 seconds, or at all when nothing is waiting.
 6. **One check at a time.** The service runs checks one after another;
    concurrent requests queue on the server. Don't send more than one at a
-   time.
+   time. `lean_search` is the exception: it answers alongside a running
+   check.
 
 ## 8. Errors
 
@@ -341,8 +387,9 @@ Service errors by `state`:
 | `installing` | Lean is being installed | Try again in a few minutes |
 | `timeout` | Not ready within 90 seconds | Retry after 5 seconds |
 | `starting` | The server is still loading | Retry after 5 seconds |
+| `indexing` | `lean_search` only: the index is being built after an install or upgrade (about 10 minutes) | Fall back to searching with `lean_check`, or try again later |
 | `failed` | The service is broken; `error` includes the server's reason | Show an error; don't retry in a loop |
-| missing | The arguments were refused (for example `code` isn't a string or is over 64 KB), or the service couldn't be reached | Show `error`; retry only for "couldn't reach" |
+| missing | The arguments were refused (for example `code` isn't a string or is over 64 KB, or a search fragment has a space), or the service couldn't be reached | Show `error`; retry only for "couldn't reach" |
 
 Lean errors in the user's code are *not* errors at this layer: they are a
 normal `lean_check` result with `ok: false`, or a `lean_verify` result with

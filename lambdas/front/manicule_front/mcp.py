@@ -51,6 +51,33 @@ TOOLS = [
         },
     },
     {
+        "name": "lean_search",
+        "description": "Find Mathlib names, such as lemmas to use in a proof, in the default imports. Each query is "
+        "1 to 4 fragments; a name matches when it contains every fragment, ignoring case. Mathlib names follow "
+        'its naming conventions, so ["int", "even", "pow"] finds Int.even_pow. Returns one list per '
+        'query of "name : statement", shortest names first. Takes milliseconds and doesn\'t wait for checks.',
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "queries": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 10,
+                    "items": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 4,
+                        "items": {"type": "string", "pattern": "^[A-Za-z0-9_.']{1,64}$"},
+                    },
+                    "description": "Up to 10 queries, each a list of name fragments",
+                },
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 25},
+            },
+            "required": ["queries"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "lean_status",
         "description": "Report whether the Lean service is stopped, starting, installing or ready, without running "
         "Lean. Unless start is false, also starts a stopped service and returns without waiting: call it when "

@@ -94,7 +94,7 @@ class TestProtocol:
 
     def test_tools_list(self):
         tools = call(make_tools(FakeAws()), {"method": "tools/list"})["result"]["tools"]
-        assert [t["name"] for t in tools] == ["lean_check", "lean_verify", "lean_status"]
+        assert [t["name"] for t in tools] == ["lean_check", "lean_verify", "lean_search", "lean_status"]
         assert all(t["description"] and t["inputSchema"]["type"] == "object" for t in tools)
 
     def test_ping(self):
@@ -252,3 +252,50 @@ class TestFailureReason:
             make_tools(aws), {"method": "tools/call", "params": {"name": "lean_check", "arguments": {"code": "x"}}}
         )["result"]
         assert result["isError"] and "The imports aren't loaded" in result["structuredContent"]["error"]
+
+
+class TestSearch:
+    def search(self, aws: FakeAws, arguments: dict) -> dict:
+        return call(
+            make_tools(aws), {"method": "tools/call", "params": {"name": "lean_search", "arguments": arguments}}
+        )["result"]
+
+    def test_forwards_queries_and_limit(self):
+        aws = FakeAws("running", health=["ready"])
+        aws.check_reply = {"status": 200, "body": {"results": [["Int.even_pow : P"]]}}
+        result = self.search(aws, {"queries": [["int", "even", "pow"]], "limit": 5})
+        assert result["structuredContent"] == {"results": [["Int.even_pow : P"]]}
+        [sent] = [e for e in aws.forwarded if e["path"] == "/search"]
+        assert sent["body"] == {"queries": [["int", "even", "pow"]], "limit": 5}
+
+    def test_default_limit(self):
+        aws = FakeAws("running", health=["ready"])
+        aws.check_reply = {"status": 200, "body": {"results": [[]]}}
+        self.search(aws, {"queries": [["x"]]})
+        assert [e for e in aws.forwarded if e["path"] == "/search"][0]["body"]["limit"] == 25
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [{}, {"queries": [["a b"]]}, {"queries": [[]]}, {"queries": [["x"]], "limit": 500}, {"queries": [["x"] * 5]}],
+    )
+    def test_refused_before_forwarding(self, arguments):
+        aws = FakeAws("running", health=["ready"])
+        result = self.search(aws, arguments)
+        assert result["isError"] and not any(e["path"] == "/search" for e in aws.forwarded)
+
+    def test_index_being_built(self):
+        aws = FakeAws("running", health=["ready"])
+        aws.check_reply = {"status": 503, "body": {"error": "the search index is being built", "state": "indexing"}}
+        result = self.search(aws, {"queries": [["x"]]})
+        assert result["isError"] and result["structuredContent"]["state"] == "indexing"
+
+    def test_index_missing_is_a_failure(self):
+        aws = FakeAws("running", health=["ready"])
+        aws.check_reply = {"status": 503, "body": {"error": "the search index isn't built", "state": "failed"}}
+        result = self.search(aws, {"queries": [["x"]]})
+        assert result["structuredContent"] == {"error": "the search index isn't built", "state": "failed"}
+
+    def test_status_reports_search(self):
+        aws = FakeAws("running", health=["ready"])
+        result = call(make_tools(aws), {"method": "tools/call", "params": {"name": "lean_status"}})["result"]
+        assert result["structuredContent"] == {"state": "ready", "search": "unavailable"}

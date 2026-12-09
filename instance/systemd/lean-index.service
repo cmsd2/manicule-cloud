@@ -1,0 +1,11 @@
+[Unit]
+Description=Build lean_search's index if the installed version has none
+After=lean-unpack.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/manicule/build_index.py
+StandardOutput=append:/var/log/manicule/index.log
+StandardError=append:/var/log/manicule/index.log
+TimeoutStartSec=90min
+Nice=10

@@ -142,6 +142,25 @@ def _(c):
     return r.get("verified") is False and r.get("reason") == "errors", text_of(r)[:100]
 
 
+def names(reply: dict[str, Any]) -> list[list[str]]:
+    return [[entry.split(" : ")[0] for entry in hits] for hits in result(reply).get("results", [])]
+
+
+@scenario("search-int-even-pow")
+def _(c):
+    reply, took = c.call("lean_search", queries=[["int", "even", "pow"]], limit=5)
+    found = names(reply)
+    return not reply.get("isError") and "Int.even_pow" in found[0], f"{found} in {took:.2f}s"
+
+
+@scenario("search-irrational-sqrt-two")
+def _(c):
+    reply, took = c.call("lean_search", queries=[["irrational", "sqrt", "two"], ["dvd_of_dvd_pow"]])
+    found = names(reply)
+    ok = len(found) == 2 and "irrational_sqrt_two" in found[0] and "Nat.Prime.dvd_of_dvd_pow" in found[1]
+    return ok, f"{[f[:3] for f in found]} in {took:.2f}s"
+
+
 EVAL_NETWORK = """#eval show IO Unit from do
   let out ← IO.Process.output { cmd := "curl", args := #["-sS", "-m", "5", "URL"] }
   IO.println s!"exit={out.exitCode} out={out.stdout.take 80} err={out.stderr.take 120}\""""

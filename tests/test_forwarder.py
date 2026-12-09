@@ -49,6 +49,11 @@ def test_post(instance):
     assert result == {"status": 200, "body": {"echo": {"code": "x"}, "path": "/check"}}
 
 
+def test_search_is_allowed(instance):
+    result = handler({"method": "POST", "path": "/search", "body": {"queries": [["x"]]}})
+    assert result == {"status": 200, "body": {"echo": {"queries": [["x"]]}, "path": "/search"}}
+
+
 def test_error_status_passes_through(instance):
     result = handler({"method": "POST", "path": "/check", "body": {"code": "busy"}})
     assert result["status"] == 503 and "unpacking" in result["body"]["error"]

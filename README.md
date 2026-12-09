@@ -5,12 +5,15 @@ A Lean 4 and Mathlib checking service for
 MCP client, that you deploy into your own AWS account. It scales to zero:
 while nobody uses it, only its disk costs money.
 
-The service offers three MCP tools:
+The service offers four MCP tools:
 
 - `lean_check`: does this Lean code compile against Mathlib? Returns Lean's
   messages and the goals left at each `sorry`.
 - `lean_verify`: does this proof prove this exact statement, with no `sorry`
   and no axioms beyond Lean's standard three?
+- `lean_search`: which names in the default imports contain these
+  fragments? Answers from an index in milliseconds, such as `Int.even_pow`
+  for `int even pow`.
 - `lean_status`: is the service stopped, starting, installing or ready? Also
   starts it, so a client can warm it up when a session begins.
 
@@ -56,7 +59,9 @@ that will call the service.
 
 On first deployment the instance installs Lean, Mathlib and the Lean REPL
 from their public sources, which takes about 15 minutes. `lean_status`
-reports `installing` until it has finished.
+reports `installing` until it has finished. It then builds `lean_search`'s
+index of names (about 8 minutes), during which `lean_search` answers with the
+`indexing` state and checks work as usual.
 
 ### Settings
 
@@ -134,8 +139,9 @@ aws cloudformation describe-stacks --stack-name ManiculeCloudLeanStack --query '
 
 - **The instance** (`InstanceLogGroup`): a stream per file and instance:
   `<instance>/boot` (each boot, including installation), `<instance>/server`
-  (the Lean server), `<instance>/unpack` and `<instance>/idle`. Errors start
-  with `ERROR`.
+  (the Lean server), `<instance>/unpack`, `<instance>/idle` and
+  `<instance>/index` (building `lean_search`'s index). Errors start with
+  `ERROR`.
 
   ```bash
   aws logs tail <InstanceLogGroup> --since 1h --filter-pattern ERROR
@@ -160,7 +166,9 @@ Then, on the instance:
 - `sudo systemctl restart lean-server` restarts the server and its REPLs;
 - `sudo journalctl -u manicule-boot -b` shows this boot's setup;
 - `sudo rm /opt/lean/.installed-version && sudo reboot` forces a fresh
-  installation (about 15 minutes).
+  installation (about 15 minutes);
+- `sudo rm -r /opt/lean/search && sudo systemctl start lean-index` rebuilds
+  `lean_search`'s index (about 8 minutes).
 
 To stop the instance at once:
 

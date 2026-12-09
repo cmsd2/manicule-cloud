@@ -3,7 +3,7 @@ the Lean server on the instance's private address.  The front Lambda, which
 isn't in the VPC, invokes it.  The instance's security group admits port
 8080 only from this function's security group.
 
-Event: {"method": "GET" | "POST", "path": "/health" | "/check" | "/verify",
+Event: {"method": "GET" | "POST", "path": "/health" | "/check" | "/verify" | "/search",
         "body": {...}, "timeout": seconds}
 Result: {"status": HTTP status, "body": parsed JSON} or
         {"status": 0, "error": "..."} when the instance can't be reached.
@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-PATHS = {"/health", "/check", "/verify"}
+PATHS = {"/health", "/check", "/verify", "/search"}
 PORT = 8080
 
 

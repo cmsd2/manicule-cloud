@@ -1,9 +1,10 @@
-"""The three tools: lean_check and lean_verify run on the instance;
+"""The tools: lean_check, lean_verify and lean_search run on the instance;
 lean_status answers from the EC2 API and the server's health."""
 
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any
 
@@ -12,6 +13,8 @@ from .instance import InstanceControl
 
 # Outcomes that mean the service let the caller down, not the Lean code
 SERVICE_FAILURES = {"not_ready", "failed", "unreachable", "starting", "error"}
+
+SEARCH_FRAGMENT = re.compile(r"^[A-Za-z0-9_.']{1,64}$")
 
 CHECK_TIMEOUT = 75.0
 
@@ -27,6 +30,23 @@ def text_result(result: Any, is_error: bool = False) -> dict[str, Any]:
 
 def error_result(message: str, **extra: Any) -> dict[str, Any]:
     return text_result({"error": message, **extra}, is_error=True)
+
+
+def search_problem(arguments: dict[str, Any]) -> str | None:
+    """Why lean_search's arguments are unusable, or None."""
+    queries = arguments.get("queries")
+    if not isinstance(queries, list) or not 1 <= len(queries) <= 10:
+        return "queries must be a list of 1 to 10 queries"
+    for query in queries:
+        if not isinstance(query, list) or not 1 <= len(query) <= 4:
+            return "each query must be a list of 1 to 4 fragments"
+        for fragment in query:
+            if not isinstance(fragment, str) or not SEARCH_FRAGMENT.match(fragment):
+                return f"fragments use only letters, digits, _ . and ': {fragment!r}"
+    limit = arguments.get("limit", 25)
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
+        return "limit must be a whole number from 1 to 100"
+    return None
 
 
 class LeanTools:
@@ -88,6 +108,11 @@ class LeanTools:
                 "full_mathlib": bool(arguments.get("full_mathlib")),
             }
             return self.run("/verify", body)
+        if name == "lean_search":
+            problem = search_problem(arguments)
+            if problem:
+                return error_result(problem), "refused", None
+            return self.run("/search", {"queries": arguments["queries"], "limit": arguments.get("limit", 25)})
         return error_result(f"Unknown tool: {name}"), "refused", None
 
     def status(self, start: bool) -> dict[str, Any]:
@@ -106,7 +131,9 @@ class LeanTools:
             health = body.get("state")
             if health == "failed":
                 return text_result({"state": "failed", "detail": body.get("error") or "no reason given"})
-            return text_result({"state": health if health in ("installing", "ready") else "starting"})
+            if health == "ready":
+                return text_result({"state": "ready", "search": body.get("search", "unavailable")})
+            return text_result({"state": health if health == "installing" else "starting"})
         return text_result({"state": state})
 
     def run(self, path: str, body: dict[str, Any]) -> tuple[dict[str, Any], str, str | None]:
@@ -121,6 +148,18 @@ class LeanTools:
         if status == 200:
             return text_result(reply["body"]), "answered", "ready"
         if status == 503:
+            state = (reply.get("body") or {}).get("state")
+            if state == "indexing":
+                message = (
+                    "The search index is being built, which takes about 10 minutes after an install; try again later"
+                )
+                return error_result(message, state="indexing"), "indexing", "ready"
+            if state == "failed":
+                return (
+                    error_result(reply["body"].get("error", "The service failed"), state="failed"),
+                    "failed",
+                    "failed",
+                )
             return (
                 error_result("The Lean service is starting; try again shortly", state="starting"),
                 "starting",

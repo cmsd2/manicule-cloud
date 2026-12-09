@@ -91,3 +91,32 @@ saying so when they are.
 #### Scenario: A check that runs too long
 - **WHEN** a check is still running after 60 seconds
 - **THEN** the result reports a timeout, and a check sent next succeeds if its code is correct
+
+### Requirement: Searching names
+The service SHALL offer a `lean_search` tool that finds names in the default
+imports. A request SHALL hold 1 to 10 queries, each 1 to 4 fragments of
+letters, digits, `_`, `.` and `'`, and an optional limit from 1 to 100
+(default 25). A name SHALL match a query when it contains every fragment as
+a substring, ignoring case. The result SHALL hold one list per query, in
+order, of at most `limit` entries `name : statement`, shortest names first,
+with each statement on one line and cut at 400 characters. The index SHALL
+cover the public constants of the default imports at the installed version,
+SHALL be built after each installation, and searching SHALL NOT wait for a
+running check. While the index is being built, a search SHALL report the
+`indexing` state.
+
+#### Scenario: Finding a lemma by its name's parts
+- **WHEN** a client searches for `["int", "even", "pow"]`
+- **THEN** the first list includes `Int.even_pow` with its statement
+
+#### Scenario: Several queries at once
+- **WHEN** a client searches for `["irrational", "sqrt", "two"]` and `["dvd_of_dvd_pow"]`
+- **THEN** the first list includes `irrational_sqrt_two` and the second `Nat.Prime.dvd_of_dvd_pow`
+
+#### Scenario: Searching during a check
+- **WHEN** a client searches while a check is running
+- **THEN** the search answers without waiting for the check
+
+#### Scenario: Before the index exists
+- **WHEN** a client searches while the index is being built after an installation
+- **THEN** the result is a service error with the `indexing` state

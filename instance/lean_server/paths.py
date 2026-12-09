@@ -10,6 +10,12 @@ REPL = f"{PROJECT}/.lake/packages/REPL/.lake/build/bin/repl"
 ARCHIVE = f"{LEAN}/archive"
 INSTALLED = f"{LEAN}/.installed-version"
 
+# lean_search's index (build_index.py), for the version in INDEX_VERSION
+SEARCH = f"{LEAN}/search"
+INDEX = f"{SEARCH}/names.db"
+INDEX_VERSION = f"{SEARCH}/version"
+INDEX_BUILDING = f"{SEARCH}/.building"
+
 # The default imports' files, unpacked into memory at boot (unpack.sh)
 FAST = os.environ.get("MANICULE_FAST", "/mnt/lean-fast")
 

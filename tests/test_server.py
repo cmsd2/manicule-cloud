@@ -65,7 +65,12 @@ class TestHealth:
         (tmp / "fast" / ".ready").touch()
         assert call(url, "/health")[1]["state"] == "starting"
         service.default.start()
-        assert call(url, "/health")[1] == {"state": "ready", "version": "v4.36.0", "error": None}
+        assert call(url, "/health")[1] == {
+            "state": "ready",
+            "version": "v4.36.0",
+            "error": None,
+            "search": "unavailable",
+        }
 
     def test_failed_unpack(self, instance):
         tmp, _, url = instance
@@ -111,3 +116,55 @@ class TestRequests:
         time.sleep(0.01)
         call(url, "/health")
         assert activity.stat().st_mtime > first - 600
+
+
+class TestSearch:
+    @pytest.fixture
+    def ready(self, instance, monkeypatch):
+        from lean_server import search
+
+        tmp, service, url = instance
+        monkeypatch.setattr(paths, "INDEX", str(tmp / "names.db"))
+        monkeypatch.setattr(paths, "INDEX_VERSION", str(tmp / "index-version"))
+        monkeypatch.setattr(paths, "INDEX_BUILDING", str(tmp / ".building"))
+        make_ready(tmp, service)
+        return tmp, service, url, search
+
+    def test_installing(self, ready):
+        tmp, service, url, _ = ready
+        (tmp / "installed").unlink()
+        assert call(url, "/search", {"queries": [["x"]]}) == (
+            503,
+            {"error": "the service is installing", "state": "installing"},
+        )
+
+    def test_building(self, ready):
+        tmp, service, url, _ = ready
+        (tmp / ".building").touch()
+        assert call(url, "/search", {"queries": [["x"]]})[1]["state"] == "indexing"
+        assert call(url, "/health")[1]["search"] == "building"
+
+    def test_not_built(self, ready):
+        tmp, service, url, _ = ready
+        assert call(url, "/search", {"queries": [["x"]]})[1]["state"] == "failed"
+
+    def test_old_version(self, ready):
+        tmp, service, url, search = ready
+        search.build(str(tmp / "names.db"), iter([("Int.even_pow", "P")]))
+        (tmp / "index-version").write_text("v4.35.0\n")
+        assert call(url, "/search", {"queries": [["x"]]})[1]["state"] == "failed"
+
+    def test_answers_while_a_check_runs(self, ready):
+        tmp, service, url, search = ready
+        search.build(str(tmp / "names.db"), iter([("Int.even_pow", "Even (m ^ n) ↔ Even m ∧ n ≠ 0")]))
+        (tmp / "index-version").write_text("v4.36.0\n")
+        assert call(url, "/health")[1]["search"] == "ready"
+        with service.lock:
+            status, body = call(url, "/search", {"queries": [["int", "even", "pow"]], "limit": 5})
+        assert (status, body) == (200, {"results": [["Int.even_pow : Even (m ^ n) ↔ Even m ∧ n ≠ 0"]]})
+
+    def test_bad_request(self, ready):
+        tmp, service, url, search = ready
+        search.build(str(tmp / "names.db"), iter([("a", "b")]))
+        (tmp / "index-version").write_text("v4.36.0\n")
+        assert call(url, "/search", {"queries": [["a b"]]})[0] == 400

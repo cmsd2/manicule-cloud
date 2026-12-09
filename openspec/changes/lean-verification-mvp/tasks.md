@@ -53,3 +53,12 @@
 
 - [x] 8.1 Tear down the spike's stacks with `spikes/lean-cold-start/teardown.sh`; verify none of `manicule-lean-spike*` remains in CloudFormation and its ECR repository and buckets are gone
 - [x] 8.2 Record the deployment in the inventory (`~/Development/om-inventory`) with the inventory skill
+
+## 9. Name search (requested by the Manicule app)
+
+- [x] 9.1 Write `search_index.lean`, printing every public constant of the default imports with its type through the REPL's own header, and time it on the instance; verify it indexes the names in under 10 minutes and includes `Int.even_pow` and `irrational_sqrt_two` (267,110 names in 430 s)
+- [x] 9.2 Compare an in-memory scan with an SQLite FTS5 trigram index on the full set; verify the index answers three-character fragments in milliseconds (chosen: FTS5, 1 to 2 ms against about 130 ms)
+- [x] 9.3 Add `lean_server/search.py` (parsing, the index, searching) and `build_index.py` with `lean-index.service`, started at every boot and doing nothing when the index matches the installed version; verify with `test_search.py`
+- [x] 9.4 Add `/search` to the server (no REPL lock, `indexing` and `failed` states) and the forwarder, and `lean_search` and the `search` field of `lean_status` to the front; verify with server, forwarder and front tests, including a search answered while the check lock is held
+- [x] 9.5 Deploy, build the index on the instance, and run the `search-int-even-pow` and `search-irrational-sqrt-two` scenarios with the rest of `scripts/e2e.py`; verify all pass and record the deploy time (all 16 passed; index ready at 19:39 UTC on 2026-12-09)
+- [x] 9.6 Document `lean_search` in `docs/api.md` and the README
