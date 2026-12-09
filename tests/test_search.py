@@ -92,3 +92,20 @@ class TestParse:
     def test_refused(self, body):
         with pytest.raises(search.Refused):
             search.parse(body)
+
+
+class TestShortFragments:
+    """SQLite 3.40.0 crashed on a LIKE of fewer than 3 characters ANDed with
+    a longer one; short fragments are now matched without LIKE."""
+
+    def test_short_and_long(self, index):
+        assert index.search([["pi", "pos"]], 5)[0][0].startswith("Real.pi_pos")
+
+    def test_short_and_long_with_underscore(self, index):
+        assert [h.split(" : ")[0] for h in index.search([["e", "of_dvd"]], 5)[0]] == [
+            "Prime.dvd_of_dvd_pow",
+            "Nat.Prime.dvd_of_dvd_pow",
+        ]
+
+    def test_short_only(self, index):
+        assert index.search([["pi", "re"]], 5)[0][0].startswith("Real.pi_pos")

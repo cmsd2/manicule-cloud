@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import signal
+import sqlite3
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -244,11 +245,12 @@ def make_handler(service: Service) -> type[BaseHTTPRequestHandler]:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     # A crash writes every thread's stack to the log, and `kill -USR1`
     # writes them from a running (or stuck) server
     faulthandler.enable(all_threads=True)
     faulthandler.register(signal.SIGUSR1, all_threads=True)
+    log.info("SQLite %s", sqlite3.sqlite_version)
     service = Service()
     threading.Thread(target=service.warm, daemon=True).start()
     port = int(os.environ.get("MANICULE_PORT", "8080"))

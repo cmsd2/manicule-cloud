@@ -161,6 +161,16 @@ def _(c):
     return ok, f"{[f[:3] for f in found]} in {took:.2f}s"
 
 
+@scenario("search-short-and-long")
+def _(c):
+    # SQLite 3.40.0 crashed on this shape of query (a fragment under 3
+    # characters with a longer one)
+    reply, took = c.call("lean_search", queries=[["sq", "nonneg"], ["pi", "pos"]], limit=5)
+    found = names(reply)
+    ok = len(found) == 2 and "sq_nonneg" in found[0] and "Real.pi_pos" in found[1]
+    return ok, f"{[f[:3] for f in found]} in {took:.2f}s"
+
+
 @scenario("semantic-irrational-sqrt-two")
 def _(c):
     status = result(c.call("lean_status", start=False)[0]).get("semantic_search", {})

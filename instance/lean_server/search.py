@@ -82,11 +82,19 @@ class Index:
         with closing(self.connect()) as con:
             for fragments in queries:
                 # LIKE uses the trigram index (its _ matches any character);
-                # instr then keeps only exact matches
-                where = " AND ".join("name LIKE ? AND instr(lower(name), ?) > 0" for _ in fragments)
+                # instr then keeps only exact matches.  Only fragments of 3 or
+                # more characters get a LIKE: the index can't use shorter ones,
+                # and SQLite 3.40.0 (Amazon Linux 2023's) crashes when a LIKE
+                # of fewer than 3 characters is ANDed with a longer one.
+                conditions = []
                 params: list[Any] = []
                 for fragment in fragments:
-                    params += [f"%{fragment}%", fragment]
+                    if len(fragment) >= 3:
+                        conditions.append("name LIKE ?")
+                        params.append(f"%{fragment}%")
+                    conditions.append("instr(lower(name), ?) > 0")
+                    params.append(fragment)
+                where = " AND ".join(conditions)
                 rows = con.execute(
                     f"SELECT name, statement FROM names WHERE {where} ORDER BY length(name), name LIMIT ?",
                     [*params, limit],

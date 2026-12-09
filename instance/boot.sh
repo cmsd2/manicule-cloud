@@ -35,6 +35,9 @@ chmod 2770 /var/lib/manicule/embed-spool
 chmod 644 /etc/manicule/config.json
 
 bash "$HERE/mount-data.sh" "$DATA_VOLUME_ID"
+# SQLite 3.55.0 in place of the system's 3.40.0, as a locked RPM
+# (install-sqlite.sh); the system's stays in use if that fails
+bash "$HERE/install-sqlite.sh" || echo "ERROR installing SQLite $(cat "$HERE/rpm/sqlite-libs.spec" | awk '/^Version:/ {print $2}') failed; the system's stays in use"
 mkdir -p /opt/lean/embed
 chown embed:embed /opt/lean/embed
 
