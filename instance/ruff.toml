@@ -1,0 +1,3 @@
+# The instance runs Amazon Linux 2023's system Python, 3.9
+extend = "../pyproject.toml"
+target-version = "py39"

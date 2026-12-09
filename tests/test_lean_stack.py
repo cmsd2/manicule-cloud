@@ -1,0 +1,129 @@
+from __future__ import annotations
+
+import aws_cdk as cdk
+import pytest
+from aws_cdk.assertions import Match, Template
+
+from manicule_cloud.lean_stack import ManiculeCloudLeanStack
+from manicule_cloud.settings import from_context
+
+ENV = cdk.Environment(account="123456789012", region="eu-west-1")
+
+
+def template(**context) -> Template:
+    app = cdk.App()
+    settings = from_context({"amiId": "ami-0123456789abcdef0", **context}.get)
+    stack = ManiculeCloudLeanStack(app, "Test", settings=settings, env=ENV)
+    return Template.from_stack(stack)
+
+
+@pytest.fixture(scope="module")
+def default() -> Template:
+    return template()
+
+
+def all_ingress(t: Template) -> list[dict]:
+    rules = []
+    for sg in t.find_resources("AWS::EC2::SecurityGroup").values():
+        rules += sg["Properties"].get("SecurityGroupIngress", [])
+    for rule in t.find_resources("AWS::EC2::SecurityGroupIngress").values():
+        rules.append(rule["Properties"])
+    return rules
+
+
+class TestNothingExposed:
+    def test_no_ingress_from_anywhere(self, default):
+        rules = all_ingress(default)
+        assert rules, "expected the forwarder's rule"
+        for rule in rules:
+            assert "CidrIp" not in rule and "CidrIpv6" not in rule, rule
+            assert "SourceSecurityGroupId" in rule
+
+    def test_only_port_8080_from_the_forwarder(self, default):
+        (rule,) = all_ingress(default)
+        assert rule["FromPort"] == rule["ToPort"] == 8080 and rule["IpProtocol"] == "tcp"
+
+    def test_nothing_that_charges_by_the_hour(self, default):
+        for kind in (
+            "AWS::EC2::NatGateway",
+            "AWS::EC2::VPCEndpoint",
+            "AWS::ElasticLoadBalancingV2::LoadBalancer",
+            "AWS::EC2::EIP",
+        ):
+            default.resource_count_is(kind, 0)
+        for fn in default.find_resources("AWS::Lambda::Function").values():
+            assert "ProvisionedConcurrencyConfig" not in fn["Properties"]
+
+    def test_function_url_requires_iam(self, default):
+        default.resource_count_is("AWS::Lambda::Url", 1)
+        default.has_resource_properties("AWS::Lambda::Url", {"AuthType": "AWS_IAM"})
+
+    def test_instance_metadata_v2_with_one_hop(self, default):
+        default.has_resource_properties(
+            "AWS::EC2::Instance",
+            {
+                "MetadataOptions": {"HttpTokens": "required", "HttpPutResponseHopLimit": 1, "HttpEndpoint": "enabled"},
+                "InstanceInitiatedShutdownBehavior": "stop",
+            },
+        )
+
+
+class TestSettings:
+    def test_defaults(self, default):
+        default.has_resource_properties("AWS::EC2::Instance", {"InstanceType": "m7g.xlarge"})
+        default.has_resource_properties(
+            "AWS::EC2::Volume", {"Size": 30, "Throughput": 125, "VolumeType": "gp3", "Encrypted": True}
+        )
+
+    def test_switches(self):
+        t = template(instanceType="m7g.large", volumeThroughput=250, dataVolumeGb=60, idleMinutes=45)
+        t.has_resource_properties("AWS::EC2::Instance", {"InstanceType": "m7g.large"})
+        t.has_resource_properties("AWS::EC2::Volume", {"Size": 60, "Throughput": 250})
+        t.has_resource_properties(
+            "AWS::Lambda::Function", {"Environment": {"Variables": Match.object_like({"IDLE_MINUTES": "45"})}}
+        )
+
+    def test_data_volume_is_separate_and_attached(self, default):
+        default.resource_count_is("AWS::EC2::Volume", 1)
+        default.resource_count_is("AWS::EC2::VolumeAttachment", 1)
+        default.has_resource("AWS::EC2::Volume", {"DeletionPolicy": "Delete"})
+
+
+class TestStopping:
+    def test_reaper_runs_every_five_minutes(self, default):
+        default.has_resource_properties("AWS::Events::Rule", {"ScheduleExpression": "rate(5 minutes)"})
+
+    def test_reaper_may_stop_only_the_instance(self, default):
+        policies = default.find_resources("AWS::IAM::Policy")
+        stops = [
+            s
+            for p in policies.values()
+            for s in p["Properties"]["PolicyDocument"]["Statement"]
+            if s["Action"] == "ec2:StopInstances"
+        ]
+        assert len(stops) == 1 and stops[0]["Resource"] != "*"
+
+
+class TestOutputs:
+    def test_outputs(self, default):
+        outputs = default.find_outputs("*")
+        assert {"EndpointUrl", "InvokePolicyArn", "InstanceId", "DataVolumeId"} <= set(outputs)
+
+    def test_invoke_policy(self, default):
+        default.has_resource_properties(
+            "AWS::IAM::ManagedPolicy",
+            {
+                "PolicyDocument": {
+                    "Statement": Match.array_with(
+                        [
+                            Match.object_like(
+                                {
+                                    "Action": "lambda:InvokeFunctionUrl",
+                                    "Condition": {"StringEquals": {"lambda:FunctionUrlAuthType": "AWS_IAM"}},
+                                }
+                            )
+                        ]
+                    )
+                }
+            },
+        )

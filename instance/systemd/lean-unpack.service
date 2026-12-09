@@ -1,0 +1,12 @@
+[Unit]
+Description=Unpack the default Lean imports into memory
+DefaultDependencies=no
+After=local-fs.target
+RequiresMountsFor=/opt/lean
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/manicule/unpack.sh
+
+[Install]
+WantedBy=sysinit.target

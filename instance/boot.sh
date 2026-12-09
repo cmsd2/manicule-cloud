@@ -1,0 +1,55 @@
+#!/bin/bash
+# Run at every boot by manicule-boot.service, after it has fetched this
+# directory from the current deployment's asset.  Sets up the user, the data
+# volume and the services; installs Lean and Mathlib when the configured
+# version isn't the installed one; then (re)starts the server.
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck disable=SC1091
+. /etc/manicule/bootstrap.env
+cfg() { python3 -c "import json; print(json.load(open('/etc/manicule/config.json'))['$1'])"; }
+VERSION=$(cfg version)
+ACTIVITY_PARAM=$(cfg activity_param)
+
+id lean > /dev/null 2>&1 || useradd --system --home-dir /var/lib/lean --create-home --shell /sbin/nologin lean
+mkdir -p /var/lib/manicule
+touch /var/lib/manicule/activity
+chown -R lean:lean /var/lib/manicule
+chmod 644 /etc/manicule/config.json
+
+bash "$HERE/mount-data.sh" "$DATA_VOLUME_ID"
+
+if ! command -v zstd > /dev/null || ! command -v iptables > /dev/null || ! command -v git > /dev/null; then
+  dnf install -y zstd iptables-nft git tar gzip
+fi
+
+install -m 644 "$HERE"/systemd/* /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable lean-unpack.service lean-firewall.service lean-server.service lean-idle.timer
+systemctl start lean-firewall.service
+
+if [ "$(cat /opt/lean/.installed-version 2> /dev/null)" != "$VERSION" ]; then
+  touch /run/manicule-installing
+  # Tell the reaper the instance is busy while it installs
+  ( while true; do
+      aws ssm put-parameter --region "$REGION" --name "$ACTIVITY_PARAM" --type String --overwrite \
+        --value "$(date +%s)" > /dev/null || true
+      sleep 60
+    done ) &
+  heartbeat=$!
+  # The server answers health checks with "installing" meanwhile
+  systemctl restart lean-server.service
+  status=0
+  bash "$HERE/install.sh" "$VERSION" || status=$?
+  kill "$heartbeat" || true
+  rm -f /run/manicule-installing
+  [ "$status" -eq 0 ] || exit "$status"
+  systemctl restart lean-unpack.service
+  touch /var/lib/manicule/activity
+  systemctl restart lean-server.service
+elif [ -e /run/manicule-code-changed ]; then
+  systemctl restart lean-server.service
+else
+  systemctl start lean-server.service
+fi
+systemctl start lean-idle.timer

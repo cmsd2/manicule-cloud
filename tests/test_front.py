@@ -1,0 +1,237 @@
+from __future__ import annotations
+
+import base64
+import io
+import json
+from typing import Any
+
+import pytest
+
+from manicule_front import mcp
+from manicule_front.handler import handler
+from manicule_front.instance import InstanceControl
+from manicule_front.tools import LeanTools
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1_000_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class FakeAws:
+    """EC2, Lambda (the forwarder) and SSM, with an instance that runs and
+    becomes healthy after a set number of describe calls."""
+
+    def __init__(self, state: str = "stopped", health: list[str] | None = None, boot_polls: int = 3) -> None:
+        self.instance_state = state
+        self.health_states = list(health or ["starting", "ready"])
+        self.boot_polls = boot_polls
+        self.started = 0
+        self.forwarded: list[dict[str, Any]] = []
+        self.params: dict[str, str] = {}
+        self.puts = 0
+        self.check_reply: dict[str, Any] = {"status": 200, "body": {"ok": True, "messages": []}}
+
+    # EC2
+    def describe_instances(self, InstanceIds):  # noqa: N803
+        if self.instance_state == "pending":
+            self.boot_polls -= 1
+            if self.boot_polls <= 0:
+                self.instance_state = "running"
+        return {"Reservations": [{"Instances": [{"State": {"Name": self.instance_state}}]}]}
+
+    def start_instances(self, InstanceIds):  # noqa: N803
+        self.started += 1
+        self.instance_state = "pending"
+
+    # Lambda
+    def invoke(self, FunctionName, Payload):  # noqa: N803
+        event = json.loads(Payload)
+        self.forwarded.append(event)
+        if event["path"] == "/health":
+            state = self.health_states.pop(0) if len(self.health_states) > 1 else self.health_states[0]
+            result = {"status": 200, "body": {"state": state}}
+        else:
+            result = self.check_reply
+        return {"Payload": io.BytesIO(json.dumps(result).encode())}
+
+    # SSM
+    def put_parameter(self, Name, Value, Type, Overwrite):  # noqa: N803
+        self.params[Name] = Value
+        self.puts += 1
+
+
+def make_tools(aws: FakeAws, clock: Clock | None = None) -> LeanTools:
+    clock = clock or Clock()
+    control = InstanceControl(aws, aws, aws, "i-1", "forwarder", "/activity", clock=clock, sleep=clock.sleep)
+    return LeanTools(control)
+
+
+def call(tools: LeanTools, message: dict) -> dict:
+    return mcp.handle({"jsonrpc": "2.0", "id": 1, **message}, tools)
+
+
+class TestProtocol:
+    def test_initialize(self):
+        reply = call(make_tools(FakeAws()), {"method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
+        result = reply["result"]
+        assert result["protocolVersion"] == "2025-06-18"
+        assert result["capabilities"] == {"tools": {"listChanged": False}}
+        assert result["serverInfo"]["name"] == "manicule-cloud-lean"
+
+    def test_unknown_protocol_version_gets_the_latest(self):
+        reply = call(make_tools(FakeAws()), {"method": "initialize", "params": {"protocolVersion": "1999-01-01"}})
+        assert reply["result"]["protocolVersion"] == mcp.SUPPORTED_VERSIONS[0]
+
+    def test_tools_list(self):
+        tools = call(make_tools(FakeAws()), {"method": "tools/list"})["result"]["tools"]
+        assert [t["name"] for t in tools] == ["lean_check", "lean_verify", "lean_status"]
+        assert all(t["description"] and t["inputSchema"]["type"] == "object" for t in tools)
+
+    def test_ping(self):
+        assert call(make_tools(FakeAws()), {"method": "ping"})["result"] == {}
+
+    def test_notification_has_no_response(self):
+        assert mcp.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}, make_tools(FakeAws())) is None
+
+    def test_unknown_method(self):
+        assert call(make_tools(FakeAws()), {"method": "resources/list"})["error"]["code"] == -32601
+
+    def test_unknown_tool(self):
+        reply = call(make_tools(FakeAws()), {"method": "tools/call", "params": {"name": "rm", "arguments": {}}})
+        assert reply["error"]["code"] == -32602
+
+
+class TestCalls:
+    def test_cold_call_starts_waits_and_checks(self):
+        aws = FakeAws("stopped")
+        reply = call(
+            make_tools(aws), {"method": "tools/call", "params": {"name": "lean_check", "arguments": {"code": "x"}}}
+        )
+        result = reply["result"]
+        assert aws.started == 1
+        assert result["structuredContent"] == {"ok": True, "messages": []} and "isError" not in result
+        assert aws.forwarded[-1] == {
+            "method": "POST",
+            "path": "/check",
+            "body": {"code": "x", "full_mathlib": False},
+            "timeout": 75.0,
+        }
+
+    def test_warm_call_doesnt_start(self):
+        aws = FakeAws("running", health=["ready"])
+        call(make_tools(aws), {"method": "tools/call", "params": {"name": "lean_check", "arguments": {"code": "x"}}})
+        assert aws.started == 0
+
+    def test_installing(self):
+        aws = FakeAws("running", health=["installing"])
+        result = call(
+            make_tools(aws),
+            {
+                "method": "tools/call",
+                "params": {"name": "lean_verify", "arguments": {"statement": "True", "proof": "trivial"}},
+            },
+        )["result"]
+        assert result["isError"] and result["structuredContent"]["state"] == "installing"
+        assert "Try again later" in result["structuredContent"]["error"]
+        assert all(f["path"] == "/health" for f in aws.forwarded)
+
+    def test_not_ready_within_the_budget(self):
+        aws = FakeAws("running", health=["unpacking"])
+        result = call(
+            make_tools(aws), {"method": "tools/call", "params": {"name": "lean_check", "arguments": {"code": "x"}}}
+        )["result"]
+        assert result["isError"] and result["structuredContent"]["state"] == "timeout"
+
+    def test_lean_errors_are_results_not_errors(self):
+        aws = FakeAws("running", health=["ready"])
+        aws.check_reply = {"status": 200, "body": {"ok": False, "messages": [{"severity": "error", "text": "no"}]}}
+        result = call(
+            make_tools(aws), {"method": "tools/call", "params": {"name": "lean_check", "arguments": {"code": "x"}}}
+        )["result"]
+        assert "isError" not in result and result["structuredContent"]["ok"] is False
+
+    def test_bad_arguments(self):
+        result = call(
+            make_tools(FakeAws()), {"method": "tools/call", "params": {"name": "lean_check", "arguments": {"code": 3}}}
+        )["result"]
+        assert result["isError"]
+
+
+class TestStatus:
+    def test_warms_a_stopped_service(self):
+        aws = FakeAws("stopped")
+        result = call(make_tools(aws), {"method": "tools/call", "params": {"name": "lean_status"}})["result"]
+        assert aws.started == 1 and result["structuredContent"]["state"] == "starting"
+
+    def test_only_asking(self):
+        aws = FakeAws("stopped")
+        result = call(
+            make_tools(aws), {"method": "tools/call", "params": {"name": "lean_status", "arguments": {"start": False}}}
+        )["result"]
+        assert aws.started == 0 and result["structuredContent"]["state"] == "stopped"
+
+    @pytest.mark.parametrize("health", ["ready", "installing"])
+    def test_running(self, health):
+        aws = FakeAws("running", health=[health])
+        result = call(make_tools(aws), {"method": "tools/call", "params": {"name": "lean_status"}})["result"]
+        assert result["structuredContent"]["state"] == health
+
+
+class TestActivity:
+    def test_recorded_at_most_once_a_minute(self):
+        aws, clock = FakeAws("running", health=["ready"]), Clock()
+        tools = make_tools(aws, clock)
+        for _ in range(3):
+            call(tools, {"method": "tools/call", "params": {"name": "lean_status"}})
+        assert aws.puts == 1 and aws.params["/activity"] == str(int(clock.now))
+        clock.now += 61
+        call(tools, {"method": "tools/call", "params": {"name": "lean_status"}})
+        assert aws.puts == 2
+
+
+class TestHandler:
+    def event(self, body: Any, method: str = "POST", b64: bool = False) -> dict:
+        raw = body if isinstance(body, str) else json.dumps(body)
+        if b64:
+            raw = base64.b64encode(raw.encode()).decode()
+        return {"requestContext": {"http": {"method": method}}, "body": raw, "isBase64Encoded": b64}
+
+    def test_request(self):
+        response = handler(self.event({"jsonrpc": "2.0", "id": 7, "method": "ping"}), tool_runner=make_tools(FakeAws()))
+        assert response["statusCode"] == 200 and json.loads(response["body"]) == {
+            "jsonrpc": "2.0",
+            "id": 7,
+            "result": {},
+        }
+
+    def test_base64_body(self):
+        response = handler(
+            self.event({"jsonrpc": "2.0", "id": 1, "method": "ping"}, b64=True), tool_runner=make_tools(FakeAws())
+        )
+        assert response["statusCode"] == 200
+
+    def test_notification(self):
+        response = handler(
+            self.event({"jsonrpc": "2.0", "method": "notifications/initialized"}), tool_runner=make_tools(FakeAws())
+        )
+        assert response == {"statusCode": 202}
+
+    def test_get(self):
+        assert handler(self.event("", method="GET"), tool_runner=make_tools(FakeAws()))["statusCode"] == 405
+
+    def test_parse_error(self):
+        response = handler(self.event("{nope"), tool_runner=make_tools(FakeAws()))
+        assert response["statusCode"] == 400 and json.loads(response["body"])["error"]["code"] == -32700
+
+    def test_batch(self):
+        response = handler(
+            self.event([{"jsonrpc": "2.0", "id": 1, "method": "ping"}]), tool_runner=make_tools(FakeAws())
+        )
+        assert json.loads(response["body"])["error"]["code"] == -32600

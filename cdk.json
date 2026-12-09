@@ -1,0 +1,11 @@
+{
+  "app": "uv run python app.py",
+  "watch": { "include": ["**"], "exclude": ["cdk.out", "spikes", "tests", "**/__pycache__"] },
+  "context": {
+    "instanceType": "m7g.xlarge",
+    "volumeThroughput": 125,
+    "dataVolumeGb": 30,
+    "idleMinutes": 30,
+    "leanVersion": "v4.36.0"
+  }
+}

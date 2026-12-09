@@ -1,0 +1,11 @@
+[Unit]
+Description=Reject new outbound connections from the lean user
+Before=lean-server.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/bash /opt/manicule/firewall.sh
+
+[Install]
+WantedBy=multi-user.target

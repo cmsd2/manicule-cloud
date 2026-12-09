@@ -32,6 +32,10 @@ deploy into their own AWS account.
 - No inbound access from the internet: the instance accepts connections only
   from a forwarding Lambda in its VPC. Lean runs as an unprivileged user with
   no network access, no AWS credentials and resource limits.
+- Alarms that detect a broken service, a failed stop or a long-running
+  instance and notify a topic (optionally by email), and logs from the
+  instance and the Lambdas in CloudWatch, with a runbook for troubleshooting.
+  The endpoint doesn't try to diagnose or repair anything itself.
 - A local stdio-to-HTTP bridge that signs requests with the caller's AWS
   credentials, so MCP clients such as Claude Code can use the endpoint.
 
@@ -54,6 +58,8 @@ from disk takes about a minute); more than one caller at a time.
 - `deployment`: deploying into one's own account: the stacks, their
   parameters and defaults, what is reachable from where, and what costs money
   while idle.
+- `observability`: detecting that something is wrong (alarms and where they
+  go) and the logs and runbook for troubleshooting it separately.
 
 ### Modified Capabilities
 

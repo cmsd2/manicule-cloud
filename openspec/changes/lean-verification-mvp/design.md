@@ -154,8 +154,39 @@ The default idle period is 30 minutes, long enough that a working session
 doesn't pay repeated cold starts. Both the schedule and the parameter are
 free.
 
+### Observability: detect, then troubleshoot separately
+The front doesn't diagnose or repair anything. It reports what it saw, and
+alarms turn that into notifications.
+
+- **Metrics.** The front and the reaper write CloudWatch metrics as
+  embedded metric format log lines (no extra API calls): `ServiceFailures`
+  (tool calls that failed for a reason other than the Lean code),
+  `ReaperStops`, and `RunningHours` (how long the instance has been running,
+  from the reaper every 5 minutes). A metric filter on the instance's log
+  group counts `ERROR` lines as `InstanceErrors`.
+- **Alarms** on those, plus the front's and reaper's Lambda `Errors`, the
+  reaper's `Invocations` (missing data counts as breaching, so a stopped
+  schedule alerts), and the instance's `StatusCheckFailed` (missing data
+  while stopped doesn't). All notify one SNS topic; the `alertEmail`
+  setting subscribes an address. Seven alarms and four custom metrics cost
+  about $2 a month.
+- **Instance logs.** `boot.sh` installs and starts the CloudWatch agent,
+  which ships `/var/log/manicule/*.log` to one log group, a stream per file
+  and instance. The services append to those files, and `boot.sh` tees its
+  own output, including the installer's, to `boot.log`. The agent runs as
+  root, so the firewall rule for the `lean` user doesn't affect it.
+- **Structured logs.** One JSON line per tool call (tool, outcome, state,
+  durations, sizes) and per reaper run. Code, statements and proofs are
+  never logged: they are the user's work.
+- **Runbook** in the README.
+
+Alternatives: a CloudWatch dashboard ($3 a month beyond the free three; the
+alarms and logs cover the MVP); X-Ray tracing (two hops don't need it).
+
 ### Settings as CDK context, validated in Python
-Instance type, throughput, data volume size, idle minutes and version come
+Instance type, throughput, data volume size, idle minutes, version, the
+running-time alarm's limit (`maxRunningHours`, default 8) and an optional
+`alertEmail` come
 from CDK context with defaults in `cdk.json` (`-c instanceType=...`). The app
 validates them before synthesising, so an invalid value changes nothing.
 CloudFormation parameters would suit a one-click template, but L2 constructs

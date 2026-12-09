@@ -1,0 +1,24 @@
+[Unit]
+Description=Lean checking server
+After=lean-firewall.service local-fs.target
+Requires=lean-firewall.service
+RequiresMountsFor=/opt/lean
+
+[Service]
+User=lean
+Group=lean
+WorkingDirectory=/opt/manicule
+Environment=PYTHONPATH=/opt/manicule
+ExecStart=/usr/bin/python3 -m lean_server
+Restart=always
+RestartSec=2
+# The REPLs run in this unit's cgroup: cap them below the instance's memory
+MemoryMax=70%
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/manicule
+
+[Install]
+WantedBy=multi-user.target

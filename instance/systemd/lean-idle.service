@@ -1,0 +1,6 @@
+[Unit]
+Description=Stop the instance when idle
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/manicule/idle-check.sh
