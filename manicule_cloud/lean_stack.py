@@ -142,6 +142,7 @@ class ManiculeCloudLeanStack(Stack):
                     "idle_minutes": settings.idle_minutes,
                     "activity_param": activity.parameter_name,
                     "log_group": self.instance_logs.log_group_name,
+                    "openai_key_parameter": settings.openai_key_parameter,
                 }
             ),
         )
@@ -162,6 +163,15 @@ class ManiculeCloudLeanStack(Stack):
                 resources=[self.instance_logs.log_group_arn],
             )
         )
+        # Semantic search's OpenAI key, if the deployer named one: read by
+        # the instance's embedding job and the front, and nothing else
+        key_read = None
+        if settings.openai_key_parameter:
+            key_arn = Stack.of(self).format_arn(
+                service="ssm", resource="parameter", resource_name=settings.openai_key_parameter.lstrip("/")
+            )
+            key_read = iam.PolicyStatement(actions=["ssm:GetParameter"], resources=[key_arn])
+            role.add_to_policy(key_read)
 
         user_data = ec2.UserData.for_linux()
         user_data.add_commands(
@@ -260,8 +270,11 @@ class ManiculeCloudLeanStack(Stack):
                 "FORWARDER": forwarder.function_name,
                 "ACTIVITY_PARAM": activity.parameter_name,
                 "DEPLOYMENT": self.stack_name,
+                "OPENAI_KEY_PARAMETER": settings.openai_key_parameter or "",
             },
         )
+        if key_read:
+            front.add_to_role_policy(key_read)
         front.add_to_role_policy(iam.PolicyStatement(actions=["ec2:StartInstances"], resources=[instance_arn]))
         front.add_to_role_policy(iam.PolicyStatement(actions=["ec2:DescribeInstances"], resources=["*"]))
         forwarder.grant_invoke(front)

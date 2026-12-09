@@ -53,6 +53,8 @@ DEFAULTS = {
 
 VERSION = re.compile(r"^v4\.\d+\.\d+$")
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+# An SSM parameter name: letters, digits and _.-/ (a leading / or none)
+PARAMETER = re.compile(r"^/?[A-Za-z0-9_.\-]+(/[A-Za-z0-9_.\-]+)*$")
 
 
 class SettingsError(ValueError):
@@ -70,6 +72,9 @@ class Settings:
     max_running_hours: int = 8
     # Subscribed to the alert topic, if set
     alert_email: str | None = None
+    # A SecureString SSM parameter holding an OpenAI API key; turns on
+    # semantic search, which sends queries and statements to OpenAI
+    openai_key_parameter: str | None = None
     # Only for tests: an AMI to use instead of looking up Amazon Linux 2023
     ami_id: str | None = None
 
@@ -107,6 +112,9 @@ def from_context(get: Any) -> Settings:
     email = get("alertEmail")
     if email is not None and not EMAIL.match(str(email)):
         raise SettingsError(f"alertEmail must be an email address, not {email!r}")
+    key_parameter = get("openaiKeyParameter")
+    if key_parameter is not None and (len(str(key_parameter)) > 1011 or not PARAMETER.match(str(key_parameter))):
+        raise SettingsError(f"openaiKeyParameter must be an SSM parameter name, not {key_parameter!r}")
     return Settings(
         instance_type=instance_type,
         volume_throughput=_int("volumeThroughput", value("volumeThroughput"), 125, 1000, "MB/s"),
@@ -115,5 +123,6 @@ def from_context(get: Any) -> Settings:
         lean_version=version,
         max_running_hours=_int("maxRunningHours", value("maxRunningHours"), 1, 24, "hours"),
         alert_email=str(email) if email else None,
+        openai_key_parameter=str(key_parameter) if key_parameter else None,
         ami_id=str(ami) if ami else None,
     )

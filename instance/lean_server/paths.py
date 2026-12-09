@@ -14,7 +14,13 @@ INSTALLED = f"{LEAN}/.installed-version"
 SEARCH = f"{LEAN}/search"
 INDEX = f"{SEARCH}/names.db"
 INDEX_VERSION = f"{SEARCH}/version"
+INDEX_FORMAT = f"{SEARCH}/format"
 INDEX_BUILDING = f"{SEARCH}/.building"
+
+# Semantic search (embeddings.py, embed_job.py): the embed user's store, and
+# the spool where the server asks it to embed some constants sooner
+EMBED_DB = os.environ.get("MANICULE_EMBED_DB", f"{LEAN}/embed/embed.db")
+SPOOL = os.environ.get("MANICULE_SPOOL", "/var/lib/manicule/embed-spool")
 
 # The default imports' files, unpacked into memory at boot (unpack.sh)
 FAST = os.environ.get("MANICULE_FAST", "/mnt/lean-fast")

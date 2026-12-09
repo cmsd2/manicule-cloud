@@ -70,6 +70,7 @@ class TestHealth:
             "version": "v4.36.0",
             "error": None,
             "search": "unavailable",
+            "semantic": {"state": "off"},
         }
 
     def test_failed_unpack(self, instance):
@@ -150,13 +151,13 @@ class TestSearch:
 
     def test_old_version(self, ready):
         tmp, service, url, search = ready
-        search.build(str(tmp / "names.db"), iter([("Int.even_pow", "P")]))
+        search.build(str(tmp / "names.db"), iter([("Int.even_pow", "P", "M")]))
         (tmp / "index-version").write_text("v4.35.0\n")
         assert call(url, "/search", {"queries": [["x"]]})[1]["state"] == "failed"
 
     def test_answers_while_a_check_runs(self, ready):
         tmp, service, url, search = ready
-        search.build(str(tmp / "names.db"), iter([("Int.even_pow", "Even (m ^ n) ↔ Even m ∧ n ≠ 0")]))
+        search.build(str(tmp / "names.db"), iter([("Int.even_pow", "Even (m ^ n) ↔ Even m ∧ n ≠ 0", "M")]))
         (tmp / "index-version").write_text("v4.36.0\n")
         assert call(url, "/health")[1]["search"] == "ready"
         with service.lock:
@@ -165,6 +166,6 @@ class TestSearch:
 
     def test_bad_request(self, ready):
         tmp, service, url, search = ready
-        search.build(str(tmp / "names.db"), iter([("a", "b")]))
+        search.build(str(tmp / "names.db"), iter([("a", "b", "M")]))
         (tmp / "index-version").write_text("v4.36.0\n")
         assert call(url, "/search", {"queries": [["a b"]]})[0] == 400

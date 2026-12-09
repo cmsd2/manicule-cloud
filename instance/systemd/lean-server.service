@@ -7,6 +7,8 @@ RequiresMountsFor=/opt/lean
 [Service]
 User=lean
 Group=lean
+# To ask the embedding job for constants sooner (/var/lib/manicule/embed-spool)
+SupplementaryGroups=manicule-spool
 WorkingDirectory=/opt/manicule
 Environment=PYTHONPATH=/opt/manicule
 ExecStart=/usr/bin/python3 -m lean_server

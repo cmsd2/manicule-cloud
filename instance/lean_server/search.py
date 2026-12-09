@@ -1,8 +1,8 @@
 """lean_search: find names in the default imports by fragments of the name.
 
 The index is an SQLite FTS5 table with the trigram tokenizer, built at
-install by build_index.py: one row per public constant, with its name and
-its type pretty-printed.  A fragment of three or more characters narrows the
+install by build_index.py: one row per public constant, with its name, its
+type pretty-printed, and the module that declares it.  A fragment of three or more characters narrows the
 search through the index; shorter ones scan the table, about 0.1 s.
 """
 
@@ -20,17 +20,25 @@ DEFAULT_LIMIT = 25
 MAX_LIMIT = 100
 STATEMENT_CHARS = 400
 
-SCHEMA = "CREATE VIRTUAL TABLE names USING fts5(name, statement, tokenize='trigram case_sensitive 0', detail=none)"
+# Bump when the table changes, so build_index.py rebuilds older indexes
+FORMAT = "2"
+SCHEMA = (
+    "CREATE VIRTUAL TABLE names USING fts5(name, statement, module UNINDEXED, "
+    "tokenize='trigram case_sensitive 0', detail=none)"
+)
 
 
 class Refused(ValueError):
     """A request the search can't run, with a message for the caller."""
 
 
-def parse(body: dict[str, Any]) -> tuple[list[list[str]], int]:
-    """The queries, lower-cased, and the limit from a request body."""
+def parse(body: dict[str, Any], optional: bool = False) -> tuple[list[list[str]], int]:
+    """The queries, lower-cased, and the limit from a request body.  With
+    optional (a semantic query is present), queries may be left out."""
     queries = body.get("queries")
-    if not isinstance(queries, list) or not 1 <= len(queries) <= MAX_QUERIES:
+    if queries is None and optional:
+        queries = []
+    elif not isinstance(queries, list) or not 1 <= len(queries) <= MAX_QUERIES:
         raise Refused(f"queries must be a list of 1 to {MAX_QUERIES} queries")
     parsed = []
     for query in queries:
@@ -66,6 +74,10 @@ class Index:
     def search(self, queries: list[list[str]], limit: int) -> list[list[str]]:
         """One list per query of "name : statement", shortest names first.
         Each name contains every fragment of its query, ignoring case."""
+        return [[f"{name} : {shorten(statement)}" for name, statement in rows] for rows in self.rows(queries, limit)]
+
+    def rows(self, queries: list[list[str]], limit: int) -> list[list[tuple[str, str]]]:
+        """One list per query of (name, statement), shortest names first."""
         results = []
         with closing(self.connect()) as con:
             for fragments in queries:
@@ -79,16 +91,16 @@ class Index:
                     f"SELECT name, statement FROM names WHERE {where} ORDER BY length(name), name LIMIT ?",
                     [*params, limit],
                 ).fetchall()
-                results.append([f"{name} : {shorten(statement)}" for name, statement in rows])
+                results.append(rows)
         return results
 
 
 def build(path: str, rows: Any) -> int:
-    """Write an index of (name, statement) rows to path; the row count."""
+    """Write an index of (name, statement, module) rows to path; the row count."""
     con = sqlite3.connect(path)
     try:
         con.execute(SCHEMA)
-        con.executemany("INSERT INTO names(name, statement) VALUES (?, ?)", rows)
+        con.executemany("INSERT INTO names(name, statement, module) VALUES (?, ?, ?)", rows)
         con.execute("INSERT INTO names(names) VALUES ('optimize')")
         con.commit()
         return con.execute("SELECT count(*) FROM names").fetchone()[0]

@@ -52,10 +52,13 @@ TOOLS = [
     },
     {
         "name": "lean_search",
-        "description": "Find Mathlib names, such as lemmas to use in a proof, in the default imports. Each query is "
-        "1 to 4 fragments; a name matches when it contains every fragment, ignoring case. Mathlib names follow "
-        'its naming conventions, so ["int", "even", "pow"] finds Int.even_pow. Returns one list per '
-        'query of "name : statement", shortest names first. Takes milliseconds and doesn\'t wait for checks.',
+        "description": "Find Mathlib names, such as lemmas to use in a proof, in the default imports. Each of "
+        "queries is 1 to 4 fragments; a name matches when it contains every fragment, ignoring case. Mathlib names "
+        'follow its naming conventions, so ["int", "even", "pow"] finds Int.even_pow. Returns one list per query '
+        'of "name : statement", shortest names first. Where semantic search is on (see lean_status), query finds '
+        'lemmas by what they say: write it as a Lean statement, such as "Real.exp (x + y) = Real.exp x * '
+        'Real.exp y" (plain English finds about half as many); matches then ranks those hits merged with the '
+        "name matches. Takes milliseconds and doesn't wait for checks.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -71,9 +74,15 @@ TOOLS = [
                     },
                     "description": "Up to 10 queries, each a list of name fragments",
                 },
+                "query": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500,
+                    "description": "What the lemma says, as a Lean statement; needs semantic search on this "
+                    "deployment (see lean_status)",
+                },
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 25},
             },
-            "required": ["queries"],
             "additionalProperties": False,
         },
     },

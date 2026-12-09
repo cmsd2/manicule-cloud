@@ -298,4 +298,116 @@ class TestSearch:
     def test_status_reports_search(self):
         aws = FakeAws("running", health=["ready"])
         result = call(make_tools(aws), {"method": "tools/call", "params": {"name": "lean_status"}})["result"]
-        assert result["structuredContent"] == {"state": "ready", "search": "unavailable"}
+        assert result["structuredContent"] == {
+            "state": "ready",
+            "search": "unavailable",
+            "semantic_search": {"state": "off"},
+        }
+
+
+class FakeSsm:
+    def __init__(self) -> None:
+        self.reads = 0
+
+    def get_parameter(self, Name, WithDecryption):  # noqa: N803
+        assert WithDecryption
+        self.reads += 1
+        return {"Parameter": {"Value": "sk-test"}}
+
+
+class FakeResponse:
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self) -> bytes:
+        return self.body
+
+
+class TestSemanticQuery:
+    VECTOR = "AAAA" * 683
+
+    def tools(self, aws: FakeAws, parameter: str | None = "/manicule/key", fail: bool = False):
+        from manicule_front.embedder import QueryEmbedder
+
+        self.sent: list = []
+
+        def opener(request, timeout):
+            self.sent.append((request.full_url, request.headers.get("Authorization"), json.loads(request.data)))
+            if fail:
+                raise OSError("network down")
+            return FakeResponse(json.dumps({"data": [{"index": 0, "embedding": self.VECTOR}]}).encode())
+
+        self.ssm = FakeSsm()
+        clock = Clock()
+        control = InstanceControl(aws, aws, aws, "i-1", "forwarder", "/activity", clock=clock, sleep=clock.sleep)
+        return LeanTools(control, QueryEmbedder(self.ssm, parameter, opener=opener))
+
+    def call(self, tools: LeanTools, arguments: dict) -> dict:
+        message = {"method": "tools/call", "params": {"name": "lean_search", "arguments": arguments}}
+        return call(tools, message)["result"]
+
+    def test_query_without_key_is_refused(self):
+        aws = FakeAws("running", health=["ready"])
+        result = self.call(self.tools(aws, parameter=None), {"query": "Irrational √2"})
+        assert result["isError"] and "isn't configured" in result["structuredContent"]["error"]
+        assert not any(e["path"] == "/search" for e in aws.forwarded)
+
+    def test_query_is_embedded_and_forwarded(self):
+        aws = FakeAws("running", health=["ready"])
+        aws.check_reply = {"status": 200, "body": {"matches": [{"name": "irrational_sqrt_two"}]}}
+        result = self.call(self.tools(aws), {"query": "Irrational √2", "limit": 5})
+        assert result["structuredContent"] == {"matches": [{"name": "irrational_sqrt_two"}]}
+        [sent] = [e for e in aws.forwarded if e["path"] == "/search"]
+        assert sent["body"] == {"limit": 5, "vector": self.VECTOR}
+        url, auth, body = self.sent[0]
+        assert url.endswith("/v1/embeddings") and auth == "Bearer sk-test"
+        assert body["dimensions"] == 512 and body["input"] == "Irrational √2"
+
+    def test_key_is_cached(self):
+        aws = FakeAws("running", health=["ready"])
+        aws.check_reply = {"status": 200, "body": {"matches": []}}
+        tools = self.tools(aws)
+        self.call(tools, {"query": "a"})
+        self.call(tools, {"query": "b"})
+        assert self.ssm.reads == 1
+
+    def test_openai_failure_still_returns_names(self):
+        aws = FakeAws("running", health=["ready"])
+        aws.check_reply = {"status": 200, "body": {"results": [["Int.even_pow : P"]]}}
+        result = self.call(self.tools(aws, fail=True), {"query": "x", "queries": [["int", "even"]]})
+        content = result["structuredContent"]
+        assert not result.get("isError") and content["results"] == [["Int.even_pow : P"]]
+        assert "only name matches" in content["semantic_error"]
+        [sent] = [e for e in aws.forwarded if e["path"] == "/search"]
+        assert "vector" not in sent["body"]
+
+    def test_openai_failure_with_query_alone_is_an_error(self):
+        aws = FakeAws("running", health=["ready"])
+        result = self.call(self.tools(aws, fail=True), {"query": "x"})
+        assert result["isError"] and "Couldn't embed" in result["structuredContent"]["error"]
+
+    @pytest.mark.parametrize("arguments", [{"query": ""}, {"query": "x" * 501}, {"query": 3}])
+    def test_bad_query(self, arguments):
+        aws = FakeAws("running", health=["ready"])
+        assert self.call(self.tools(aws), arguments)["isError"]
+
+    def test_status_reports_coverage(self):
+        aws = FakeAws("running", health=["ready"])
+        original = aws.invoke
+
+        def invoke(FunctionName, Payload):  # noqa: N803
+            event = json.loads(Payload)
+            if event["path"] == "/health":
+                body = {"state": "ready", "search": "ready", "semantic": {"state": "on", "coverage": 0.34}}
+                return {"Payload": io.BytesIO(json.dumps({"status": 200, "body": body}).encode())}
+            return original(FunctionName, Payload)
+
+        aws.invoke = invoke
+        result = call(make_tools(aws), {"method": "tools/call", "params": {"name": "lean_status"}})["result"]
+        assert result["structuredContent"]["semantic_search"] == {"state": "on", "coverage": 0.34}

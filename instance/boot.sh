@@ -19,16 +19,27 @@ ACTIVITY_PARAM=$(cfg activity_param)
 LOG_GROUP=$(cfg log_group)
 
 id lean > /dev/null 2>&1 || useradd --system --home-dir /var/lib/lean --create-home --shell /sbin/nologin lean
-mkdir -p /var/lib/manicule
+# Semantic search's embedding job runs as embed; the server asks it for
+# constants through a spool both can write
+id embed > /dev/null 2>&1 || useradd --system --home-dir /var/lib/embed --create-home --shell /sbin/nologin embed
+getent group manicule-spool > /dev/null || groupadd --system manicule-spool
+usermod -aG manicule-spool lean
+usermod -aG manicule-spool embed
+mkdir -p /var/lib/manicule/embed-spool
 touch /var/lib/manicule/activity
-chown -R lean:lean /var/lib/manicule
+chown lean:lean /var/lib/manicule /var/lib/manicule/activity
+chown root:manicule-spool /var/lib/manicule/embed-spool
+chmod 2770 /var/lib/manicule/embed-spool
 chmod 644 /etc/manicule/config.json
 
 bash "$HERE/mount-data.sh" "$DATA_VOLUME_ID"
+mkdir -p /opt/lean/embed
+chown embed:embed /opt/lean/embed
 
 if ! command -v zstd > /dev/null || ! command -v iptables > /dev/null || ! command -v git > /dev/null \
-  || [ ! -x /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl ]; then
-  dnf install -y zstd iptables-nft git tar gzip amazon-cloudwatch-agent
+  || [ ! -x /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl ] \
+  || ! python3 -c "import numpy" 2> /dev/null; then
+  dnf install -y zstd iptables-nft git tar gzip amazon-cloudwatch-agent python3-numpy
 fi
 sed "s|__LOG_GROUP__|$LOG_GROUP|" "$HERE/cloudwatch-agent.json" > /etc/manicule/cloudwatch-agent.json
 /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s \
@@ -36,8 +47,11 @@ sed "s|__LOG_GROUP__|$LOG_GROUP|" "$HERE/cloudwatch-agent.json" > /etc/manicule/
 
 install -m 644 "$HERE"/systemd/* /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable lean-unpack.service lean-firewall.service lean-server.service lean-idle.timer
+systemctl enable lean-unpack.service lean-firewall.service lean-server.service lean-idle.timer lean-embed.timer
 systemctl start lean-firewall.service
+# Again, for rules this code adds: idempotent, and restarting the unit would
+# restart the server, which requires it
+bash "$HERE/firewall.sh"
 
 if [ "$(cat /opt/lean/.installed-version 2> /dev/null)" != "$VERSION" ]; then
   touch /run/manicule-installing
@@ -69,4 +83,4 @@ fi
 # Build lean_search's index if this version has none (about 8 minutes);
 # does nothing otherwise
 systemctl start --no-block lean-index.service
-systemctl start lean-idle.timer
+systemctl start lean-idle.timer lean-embed.timer

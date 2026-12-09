@@ -1,0 +1,24 @@
+[Unit]
+Description=Embed constants for semantic search, a little at a time
+After=network-online.target lean-firewall.service
+Requires=lean-firewall.service
+RequiresMountsFor=/opt/lean
+ConditionPathExists=/opt/lean/search/names.db
+
+[Service]
+Type=oneshot
+User=embed
+Group=embed
+SupplementaryGroups=manicule-spool
+WorkingDirectory=/opt/manicule
+ExecStart=/usr/bin/python3 /opt/manicule/embed_job.py
+StandardOutput=append:/var/log/manicule/embed.log
+StandardError=append:/var/log/manicule/embed.log
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=30min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/lean/embed /var/lib/manicule/embed-spool /var/lib/embed

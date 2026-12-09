@@ -131,7 +131,25 @@ def source(statement: str, proof: str) -> str:
     return f"theorem {TARGET} :\n{statement} :=\n{proof}"
 
 
-def verify(run: Run, statement: Any, proof: Any) -> dict[str, Any]:
+USED_CONSTANTS = f"""#eval show Lean.Elab.Command.CommandElabM Unit from do
+  let c ← Lean.getConstInfo `{TARGET}
+  for n in c.value!.getUsedConstants do
+    IO.println n"""
+
+
+def used_constants(run: Run, env: Any) -> list[str]:
+    """The constants a verified proof's term uses, for semantic search's
+    queue.  Empty if Lean can't say."""
+    try:
+        reply = run(USED_CONSTANTS, CHECK_TIMEOUT, env)
+    except ReplError:
+        return []
+    text = "\n".join(m.get("data", "") for m in reply.get("messages", []) if m.get("severity") == "info")
+    return sorted({line.strip() for line in text.splitlines() if line.strip() and line.strip() != TARGET})
+
+
+def verify(run: Run, statement: Any, proof: Any, used: list[str] | None = None) -> dict[str, Any]:
+    """used, if given, receives the constants a verified proof uses."""
     statement = _limit("statement", statement)
     proof = _limit("proof", proof)
     for name, text in (("statement", statement), ("proof", proof)):
@@ -178,6 +196,8 @@ def verify(run: Run, statement: Any, proof: Any) -> dict[str, Any]:
             ),
             **result,
         }
+    if used is not None:
+        used.extend(used_constants(run, reply.get("env")))
     return {
         "verified": True,
         "reason": "verified",

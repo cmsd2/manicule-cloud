@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the semantic search embedding job every 2 minutes while the instance is up
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=2min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

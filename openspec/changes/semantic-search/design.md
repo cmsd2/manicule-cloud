@@ -35,7 +35,9 @@ Each run:
 1. **Collect.** Poll in-flight batch jobs. For each completed job, download its output file, store the vectors, and delete the job's files at OpenAI. Failed or expired jobs put their constants back on the queue.
 2. **Requests.** Read the spool of priority requests the Lean server wrote (below) and move those constants up the queue.
 3. **Urgent.** Embed up to 200 queued search hits through the synchronous endpoint, so searched names get vectors within a minute.
-4. **Submit.** While tokens in flight are under the cap (default 1M, below the lowest tier's enqueued-token limit for this model; to confirm against OpenAI's limits), take up to 20,000 constants from the front of the queue, write a batch input file (100 inputs per request, `dimensions: 512`), upload it and create a batch job for `/v1/embeddings` with a 24-hour window. Record the job ID and its constants.
+4. **Submit.** While tokens in flight are under the cap (default 10M, half the Build tier's batch queue limit of 20M tokens for this model), take up to 20,000 constants from the front of the queue, write a batch input file (100 inputs per request, `dimensions: 512`), upload it and create a batch job for `/v1/embeddings` with a 24-hour window. Record the job ID and its constants. OpenAI's limits per batch are 50,000 embedding inputs, 50,000 requests and 200 MB, and per request 2,048 inputs and 300,000 tokens, so these sizes stay well inside them.
+
+An account on OpenAI's Free tier has no batch queue. When creating a batch fails for that reason, the job falls back to the synchronous endpoint for the whole queue, at up to 20,000 constants per run, and logs that it did.
 
 A rate-limit or quota error ends the run without changes; the next run retries.
 
@@ -83,10 +85,18 @@ The server loads the vectors of the current index into a float16 numpy array (ab
 - CDK setting `openaiKeyParameter`: the name of a SecureString parameter, optional, validated as a parameter name. When set: the config parameter carries it, the front gets it in its environment, and both roles get `ssm:GetParameter` on its ARN alone. Parameters encrypted with the default `aws/ssm` key need no KMS statement; a customer key would need `kms:Decrypt` (documented, not supported in this change). When unset: no permission exists, `lean-embed` exits at once, and the front refuses `query`.
 - `/health` adds `semantic: {"state": "off"}` or `{"state": "on", "coverage": c}`; the front copies it into `lean_status` as `semantic_search`. Coverage comes from the server's last reload.
 
+### Prices and limits (checked 2026-12-09)
+
+From OpenAI's documentation (developers.openai.com, which platform.openai.com now redirects to):
+
+- text-embedding-3-small costs $0.02 per 1M tokens on the synchronous endpoint ([pricing](https://developers.openai.com/api/docs/pricing), [model page](https://developers.openai.com/api/docs/models/text-embedding-3-small)). A full index of about 24M tokens costs about $0.48.
+- The [Batch guide](https://developers.openai.com/api/docs/guides/batch) offers a 50% discount on synchronous prices and lists `/v1/embeddings`, but the pricing page has no batch row for embeddings, so $0.01 per 1M ($0.24 for a full index) is likely but unconfirmed. Either way the total is under $0.50.
+- Batch queue limit for this model: none on Free, 20M tokens on Build, 500M on Launch ([model page](https://developers.openai.com/api/docs/models/text-embedding-3-small)).
+
 ## Risks / Trade-offs
 
-- [Formal statements may embed poorly with a general model] → Measure before embedding everything: task 2.1 embeds the common areas only and checks 20 natural-language queries against hand-picked answers. If recall is poor, stop and propose informal descriptions in a separate change.
-- [OpenAI's enqueued-token limits for new accounts may be lower than the cap] → The cap is a constant to adjust; a limit error ends the run and the next one retries.
+- [Formal statements embed poorly against English queries] → Measured (spikes/semantic-quality): 20 questions in plain English found their answer in the top 10 for 8; the same questions as Lean-style statements, 16. So `query` is documented as a Lean-style statement, which the app's prover can write. Informal descriptions, which would help English, stay a later change.
+- [The account's batch queue limit may be lower than the cap] → A limit error ends the run and the next one retries; a Free-tier account falls back to the synchronous endpoint.
 - [The `embed` user has network on a box that runs untrusted code] → Only through its own processes: Lean runs as `lean`, with no network, and can't read `embed.db`'s directory for writing, or the key. The `embed` user's egress is limited to TCP 443 and DNS.
 - [Memory: 300 MB of vectors in the server] → Fits the 70% cap on every allowed instance type alongside the REPL; the server loads vectors only when semantic search is on.
 - [A batch job finishing after its 24-hour window] → Expired jobs requeue their constants; results already returned are kept.

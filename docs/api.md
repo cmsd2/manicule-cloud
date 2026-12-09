@@ -206,6 +206,7 @@ Result (`structuredContent`):
 | `state` | string | `stopped`, `starting`, `stopping`, `installing`, `ready` or `failed` |
 | `detail` | string, optional | For `failed`, the server's reason (for example "Importing failed: …"); otherwise a note such as "Started the instance" |
 | `search` | string, only with `ready` | Whether `lean_search` can answer: `ready`, `building` (the index is being built, about 10 minutes after an install or upgrade) or `unavailable` (it wasn't built; the deployment's owner is alerted) |
+| `semantic_search` | object, only with `ready` | `{"state": "off"}` when the deployment has no OpenAI key, so `query` is refused; otherwise `{"state": "on", "coverage": 0.34}`, the fraction of constants `query` can find so far (it rises while the service runs, until 1) |
 
 - `starting`: the server is booting or loading Lean (15 to 30 seconds).
 - `stopping`: it is shutting down after being idle; call again in a few
@@ -228,12 +229,14 @@ Arguments:
 
 ```json
 {"queries": [["int", "even", "pow"], ["dvd_of_dvd_pow"]], "limit": 25}
+{"query": "Real.exp (x + y) = Real.exp x * Real.exp y", "queries": [["exp", "add"]], "limit": 10}
 ```
 
 | Field | Type | Meaning |
 |---|---|---|
-| `queries` | array of 1 to 10 queries | Each query is an array of 1 to 4 fragments, each 1 to 64 characters from `A-Z a-z 0-9 _ . '` |
-| `limit` | integer, optional | Results per query, 1 to 100; default 25 |
+| `queries` | array of 1 to 10 queries, optional if `query` is given | Each query is an array of 1 to 4 fragments, each 1 to 64 characters from `A-Z a-z 0-9 _ . '` |
+| `query` | string, 1 to 500 characters, optional | Semantic search: what the lemma says. Only where `lean_status` reports `semantic_search` on; refused otherwise |
+| `limit` | integer, optional | Results per query, and the length of `matches`; 1 to 100, default 25 |
 
 A name matches a query when it contains every fragment, ignoring case, as a
 plain substring (`_` and `.` are literal). Fragments of three or more
@@ -252,7 +255,42 @@ Result (`structuredContent`):
 One list per query, in the order given: shortest names first, then
 alphabetical, at most `limit` entries. Each entry is `name : statement`, the
 statement on one line and cut at 400 characters (ending in `…` when cut). A
-query with no matches gives an empty list.
+query with no matches gives an empty list. `results` is present only when
+`queries` is given.
+
+**Semantic search.** With `query`, the result adds `matches`, one list of at
+most `limit` constants ranked by meaning and merged with the name matches of
+`queries`:
+
+```json
+{"matches": [
+  {"name": "Real.exp_add", "statement": "∀ (x y : ℝ), Real.exp (x + y) = Real.exp x * Real.exp y",
+   "found_by": ["name", "semantic"], "score": 0.7412},
+  {"name": "Real.exp_sum", "statement": "…", "found_by": ["semantic"], "score": 0.6533}
+]}
+```
+
+| Field | Meaning |
+|---|---|
+| `name`, `statement` | As in `results`, the statement cut at 400 characters |
+| `found_by` | `["name"]`, `["semantic"]` or both: which matchers found it |
+| `score` | For semantic hits, the cosine similarity to the query, from -1 to 1 |
+
+Write `query` as a Lean statement of what the lemma says, in Mathlib's
+notation: `Real.exp (x + y) = Real.exp x * Real.exp y`, not "the exponential
+of a sum". In a test of 20 questions with known answers, statements found the
+answer in the top 10 for 16, plain English for 8. Send name fragments too
+when you can guess them: some lemmas, such as `sq_nonneg`, are easier to find
+by name, and a constant both matchers find ranks first.
+
+Semantic search covers constants as the service embeds them; `lean_status`
+reports the coverage. If OpenAI can't embed the query, the result has the
+name matches and a `semantic_error` sentence; with `query` alone, it is a
+service error.
+
+**Privacy.** The deployment sends `query`, and once each Mathlib statement,
+to OpenAI to be embedded, with its owner's key. A deployment with no key sends
+nothing to OpenAI.
 
 The index holds every public constant of the default imports (about 267,000),
 skipping Lean's internal and auxiliary names. It doesn't cover the rest of
@@ -388,6 +426,10 @@ Service errors by `state`:
 | `timeout` | Not ready within 90 seconds | Retry after 5 seconds |
 | `starting` | The server is still loading | Retry after 5 seconds |
 | `indexing` | `lean_search` only: the index is being built after an install or upgrade (about 10 minutes) | Fall back to searching with `lean_check`, or try again later |
+
+A `lean_search` with `query` on a deployment without semantic search is
+refused with no `state` and an `error` saying semantic search isn't
+configured: search with `queries` instead.
 | `failed` | The service is broken; `error` includes the server's reason | Show an error; don't retry in a loop |
 | missing | The arguments were refused (for example `code` isn't a string or is over 64 KB, or a search fragment has a space), or the service couldn't be reached | Show `error`; retry only for "couldn't reach" |
 

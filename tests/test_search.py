@@ -4,7 +4,7 @@ import pytest
 
 from lean_server import search
 
-ROWS = [
+ROWS3 = [
     ("Int.even_pow", "∀ {m : ℤ} {n : ℕ},\n  Even (m ^ n) ↔ Even m ∧ n ≠ 0"),
     ("Int.even_pow'", "∀ {m : ℤ} {n : ℕ}, n ≠ 0 → (Even (m ^ n) ↔ Even m)"),
     ("Int.negOnePow_even", "∀ (n : ℤ), Even n → n.negOnePow = 1"),
@@ -18,6 +18,9 @@ ROWS = [
     ("Real.pi_pos", "0 < Real.pi"),
     ("long_statement", "x" * 1000),
 ]
+
+
+ROWS = [(name, statement, "Mathlib.Test") for name, statement in ROWS3]
 
 
 @pytest.fixture

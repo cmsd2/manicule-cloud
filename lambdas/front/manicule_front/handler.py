@@ -9,6 +9,7 @@ import os
 from typing import Any
 
 from . import mcp
+from .embedder import QueryEmbedder
 from .instance import InstanceControl
 from .tools import LeanTools
 
@@ -33,7 +34,8 @@ def tools() -> LeanTools:
             forwarder=os.environ["FORWARDER"],
             activity_param=os.environ["ACTIVITY_PARAM"],
         )
-        _tools = LeanTools(control)
+        ssm = control.ssm
+        _tools = LeanTools(control, QueryEmbedder(ssm, os.environ.get("OPENAI_KEY_PARAMETER")))
     return _tools
 
 

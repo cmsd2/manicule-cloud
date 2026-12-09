@@ -65,7 +65,7 @@ def rows(path: str):
     with open(path) as f:
         for line in f:
             entry = json.loads(line)
-            yield entry["n"], entry["t"]
+            yield entry["n"], entry["t"], entry.get("m", "")
 
 
 def build(version: str) -> None:
@@ -94,6 +94,8 @@ def build(version: str) -> None:
     os.replace(temporary, paths.INDEX)
     with open(paths.INDEX_VERSION, "w") as f:
         f.write(version + "\n")
+    with open(paths.INDEX_FORMAT, "w") as f:
+        f.write(search.FORMAT + "\n")
     size = os.path.getsize(paths.INDEX) // 2**20
     log(f"Built the search index of {count} names for {version}: {size} MB in {time.monotonic() - began:.0f} s")
 
@@ -103,7 +105,8 @@ def main() -> int:
     if not version or read(paths.INSTALLED) != version:
         log("Lean isn't installed at the configured version yet; no index to build")
         return 0
-    if read(paths.INDEX_VERSION) == version and os.path.exists(paths.INDEX):
+    current = read(paths.INDEX_VERSION) == version and read(paths.INDEX_FORMAT) == search.FORMAT
+    if current and os.path.exists(paths.INDEX):
         log(f"The search index for {version} is up to date")
         return 0
     if not wait_for_memory_copy():

@@ -17,7 +17,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from . import checks, paths, search
+from . import checks, paths, search, semantic
 from .repl import Repl, ReplError
 
 log = logging.getLogger("lean_server")
@@ -37,6 +37,7 @@ class Service:
         )
         self.error: str | None = None
         self.failed_at = 0.0
+        self.semantic = semantic.Semantic()
 
     # -- state ---------------------------------------------------------
 
@@ -80,6 +81,10 @@ class Service:
             elif self.error and time.monotonic() - self.failed_at > 60:
                 # Try again a minute after a failed start
                 self.error = None
+            try:
+                self.semantic.refresh()
+            except Exception as err:  # never let semantic search stop the REPL's warming
+                log.error("Loading semantic search's vectors failed: %r", err)
             time.sleep(1 if state != "ready" else 5)
 
     def search_state(self) -> str:
@@ -102,11 +107,24 @@ class Service:
             return 503, {"error": "the search index is being built", "state": "indexing"}
         if index_state != "ready":
             return 503, {"error": "the search index isn't built; see the instance's index log", "state": "failed"}
+        vector_text = body.get("vector")
         try:
-            queries, limit = search.parse(body)
+            queries, limit = search.parse(body, optional=vector_text is not None)
         except search.Refused as err:
             return 400, {"error": str(err)}
-        return 200, {"results": search.Index(paths.INDEX).search(queries, limit)}
+        rows = search.Index(paths.INDEX).rows(queries, limit) if queries else []
+        result: dict[str, Any] = {}
+        if queries:
+            result["results"] = [[f"{n} : {search.shorten(s)}" for n, s in hits] for hits in rows]
+        if vector_text is not None:
+            if not semantic.enabled():
+                return 400, {"error": "semantic search isn't configured for this deployment"}
+            vector = semantic.decode_vector(vector_text)
+            if vector is None:
+                return 400, {"error": "vector must be base64 of 512 float32 values"}
+            result["matches"] = semantic.merge(rows, self.semantic.nearest(vector, 4 * limit), limit)
+        semantic.spool({"searched": self.semantic.missing([n for hits in rows for n, _ in hits])})
+        return 200, result
 
     def run_check(self, body: dict[str, Any]) -> dict[str, Any]:
         repl = self.full if body.get("full_mathlib") else self.default
@@ -115,10 +133,14 @@ class Service:
 
     def run_verify(self, body: dict[str, Any]) -> dict[str, Any]:
         repl = self.full if body.get("full_mathlib") else self.default
+        used: list[str] | None = [] if semantic.enabled() else None
         with self.lock:
-            return checks.verify(
-                lambda cmd, timeout, env: repl.run(cmd, timeout, env), body.get("statement"), body.get("proof")
+            result = checks.verify(
+                lambda cmd, timeout, env: repl.run(cmd, timeout, env), body.get("statement"), body.get("proof"), used
             )
+        if used:
+            semantic.spool({"used": used})
+        return result
 
 
 def touch_activity() -> None:
@@ -152,6 +174,7 @@ def make_handler(service: Service) -> type[BaseHTTPRequestHandler]:
                         "version": service.configured_version(),
                         "error": service.error,
                         "search": service.search_state(),
+                        "semantic": service.semantic.status(),
                     },
                 )
             else:

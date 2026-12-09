@@ -15,7 +15,11 @@ dependencies = [
 manicule-mcp-bridge = "manicule_cloud.bridge:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.8"]
+dev = [
+    "numpy>=2.5.5",
+    "pytest>=8",
+    "ruff>=0.8",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -33,7 +37,7 @@ extend-exclude = ["spikes", "cdk.out"]
 select = ["E", "F", "W", "I", "B", "UP"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["manicule_cloud", "lean_server", "manicule_front", "manicule_forwarder", "manicule_reaper"]
+known-first-party = ["manicule_cloud", "lean_server", "manicule_front", "manicule_forwarder", "manicule_reaper", "embed_job", "build_index"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

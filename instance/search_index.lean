@@ -1,6 +1,7 @@
 /-
 Writes the search index for lean_search: one JSON line per public constant
-of the default imports, {"n": name, "t": its type, pretty-printed}.  The
+of the default imports, {"n": name, "t": its type, pretty-printed, "m": the
+module that declares it}.  The
 header is the REPL's, so the index holds what checks can use, and the
 in-memory copy of the files is enough.
 Run by build_index.py as the lean user, with the output path in
@@ -21,6 +22,11 @@ open Lean Meta Elab Command
     !(n.isInternalDetail || isAuxRecursor env n || isNoConfusion env n || isPrivateName n)
   let names := env.constants.map₁.toList.filter fun (n, _) => keep n
   let names := if limit == 0 then names else names.take limit
+  let modules := env.header.moduleNames
+  let moduleOf (n : Name) : String :=
+    match env.getModuleIdxFor? n with
+    | some i => (modules[i.toNat]?.map Name.toString).getD ""
+    | none => ""
   let h ← IO.FS.Handle.mk out .write
   let (count, failed) ← liftTermElabM do
     let mut count := 0
@@ -28,7 +34,8 @@ open Lean Meta Elab Command
     for (n, c) in names do
       try
         let t ← ppExpr c.type
-        h.putStrLn (Json.compress (Json.mkObj [("n", toJson n.toString), ("t", toJson (toString t))]))
+        h.putStrLn (Json.compress (Json.mkObj
+          [("n", toJson n.toString), ("t", toJson (toString t)), ("m", toJson (moduleOf n))]))
         count := count + 1
       catch _ =>
         failed := failed + 1

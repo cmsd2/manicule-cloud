@@ -13,7 +13,8 @@ The service offers four MCP tools:
   and no axioms beyond Lean's standard three?
 - `lean_search`: which names in the default imports contain these
   fragments? Answers from an index in milliseconds, such as `Int.even_pow`
-  for `int even pow`.
+  for `int even pow`. With an OpenAI key (see below), it also finds lemmas
+  by what they say.
 - `lean_status`: is the service stopped, starting, installing or ready? Also
   starts it, so a client can warm it up when a session begins.
 
@@ -76,6 +77,7 @@ Pass settings with `-c name=value` (defaults are in `cdk.json`):
 | `leanVersion` | `v4.36.0` | a Mathlib release tag |
 | `maxRunningHours` | 8 | 1 to 24: alert when the instance has run this long |
 | `alertEmail` | none | an address to subscribe to the alert topic |
+| `openaiKeyParameter` | none | the name of a SecureString SSM parameter holding an OpenAI API key; turns on semantic search |
 
 For example, a faster disk:
 
@@ -85,6 +87,41 @@ AWS_PROFILE=my-profile AWS_REGION=eu-west-1 cdk deploy --all -c volumeThroughput
 
 The instance type and the disk's throughput and size change in place. A new
 `leanVersion` takes effect when the instance next starts, and reinstalls.
+
+### Semantic search
+
+`lean_search` can also find lemmas by what they say, using OpenAI's
+text-embedding-3-small. It's off unless you give the deployment an OpenAI
+key. To turn it on, store the key as a SecureString parameter (this reads it
+without echoing it or saving it in your shell history), then deploy with the
+parameter's name:
+
+```bash
+read -rs OPENAI_KEY && aws ssm put-parameter --name /manicule/openai-api-key --type SecureString --value "$OPENAI_KEY" && unset OPENAI_KEY
+```
+
+```bash
+cdk deploy --all -c openaiKeyParameter=/manicule/openai-api-key
+```
+
+**What it sends to OpenAI:** each semantic query a client makes, and, once
+per Mathlib version, every constant's name and statement (about 19M tokens).
+Nothing goes to OpenAI without the setting. Only the front Lambda and the
+instance's embedding job can read the key; Lean can't.
+
+**How it fills in:** while the instance runs, a background job embeds
+constants through OpenAI's Batch API, collects the results the next time the
+instance runs, and continues until every constant is covered; `lean_status`
+reports the coverage. Constants clients search for, and those used by proofs
+the service verifies, go first. The job never keeps the instance running.
+
+**Cost:** about $0.40 at OpenAI's synchronous price ($0.02 per 1M tokens),
+or about half through the Batch API, once per Mathlib version, plus fractions
+of a cent per thousand queries. The vectors take about 300 MB of the data
+volume. A Mathlib upgrade re-embeds only what changed.
+
+To turn it off, deploy without the setting. The stored vectors stay on the
+data volume for next time.
 
 ### Removing it
 
@@ -115,6 +152,8 @@ The profile's credentials need the stack's invoke policy.
 - **Running:** the instance's hourly price while it runs, such as about
   $0.18 an hour for an `m7g.xlarge` in eu-west-1, plus its public IPv4
   address at $0.005 an hour. It stops after `idleMinutes` with no requests.
+- **Semantic search, if turned on:** about $0.40 once per Mathlib version,
+  paid to OpenAI (see above). No standing charge.
 
 ## Runbook
 
@@ -139,9 +178,10 @@ aws cloudformation describe-stacks --stack-name ManiculeCloudLeanStack --query '
 
 - **The instance** (`InstanceLogGroup`): a stream per file and instance:
   `<instance>/boot` (each boot, including installation), `<instance>/server`
-  (the Lean server), `<instance>/unpack`, `<instance>/idle` and
-  `<instance>/index` (building `lean_search`'s index). Errors start with
-  `ERROR`.
+  (the Lean server), `<instance>/unpack`, `<instance>/idle`,
+  `<instance>/index` (building `lean_search`'s index) and `<instance>/embed`
+  (semantic search's embedding job, one line per run with the coverage).
+  Errors start with `ERROR`.
 
   ```bash
   aws logs tail <InstanceLogGroup> --since 1h --filter-pattern ERROR
@@ -168,7 +208,9 @@ Then, on the instance:
 - `sudo rm /opt/lean/.installed-version && sudo reboot` forces a fresh
   installation (about 15 minutes);
 - `sudo rm -r /opt/lean/search && sudo systemctl start lean-index` rebuilds
-  `lean_search`'s index (about 8 minutes).
+  `lean_search`'s index (about 8 minutes);
+- `sudo systemctl start lean-embed` runs the embedding job now, and
+  `sudo tail /var/log/manicule/embed.log` shows its progress.
 
 To stop the instance at once:
 

@@ -161,6 +161,31 @@ def _(c):
     return ok, f"{[f[:3] for f in found]} in {took:.2f}s"
 
 
+@scenario("semantic-irrational-sqrt-two")
+def _(c):
+    status = result(c.call("lean_status", start=False)[0]).get("semantic_search", {})
+    if status.get("state") != "on":
+        return True, f"skipped: semantic search is {status}"
+    reply, took = c.call("lean_search", query="Irrational √2", queries=[["irrational", "sqrt"]], limit=5)
+    matches = result(reply).get("matches", [])
+    top = next((m for m in matches if m["name"] == "irrational_sqrt_two"), None)
+    ok = top is not None and top["found_by"] == ["name", "semantic"]
+    return ok, f"{[(m['name'], m['found_by']) for m in matches[:3]]} in {took:.2f}s"
+
+
+@scenario("semantic-off-refused")
+def _(c):
+    status = result(c.call("lean_status", start=False)[0]).get("semantic_search", {})
+    if status.get("state") != "off":
+        return True, f"skipped: semantic search is {status}"
+    reply, _ = c.call("lean_search", query="Irrational √2")
+    return bool(reply.get("isError")) and "isn't configured" in text_of_error(reply), text_of_error(reply)[:100]
+
+
+def text_of_error(reply: dict[str, Any]) -> str:
+    return str(result(reply).get("error", ""))
+
+
 EVAL_NETWORK = """#eval show IO Unit from do
   let out ← IO.Process.output { cmd := "curl", args := #["-sS", "-m", "5", "URL"] }
   IO.println s!"exit={out.exitCode} out={out.stdout.take 80} err={out.stderr.take 120}\""""

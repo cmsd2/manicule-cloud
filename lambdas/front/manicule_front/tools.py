@@ -9,6 +9,7 @@ import time
 from typing import Any
 
 from . import telemetry
+from .embedder import EmbedError, QueryEmbedder
 from .instance import InstanceControl
 
 # Outcomes that mean the service let the caller down, not the Lean code
@@ -34,9 +35,14 @@ def error_result(message: str, **extra: Any) -> dict[str, Any]:
 
 def search_problem(arguments: dict[str, Any]) -> str | None:
     """Why lean_search's arguments are unusable, or None."""
+    query = arguments.get("query")
+    if query is not None and (not isinstance(query, str) or not 1 <= len(query) <= 500):
+        return "query must be a string of 1 to 500 characters"
     queries = arguments.get("queries")
-    if not isinstance(queries, list) or not 1 <= len(queries) <= 10:
-        return "queries must be a list of 1 to 10 queries"
+    if queries is None and query is not None:
+        queries = []
+    elif not isinstance(queries, list) or not 1 <= len(queries) <= 10:
+        return "queries must be a list of 1 to 10 queries (or give query)"
     for query in queries:
         if not isinstance(query, list) or not 1 <= len(query) <= 4:
             return "each query must be a list of 1 to 4 fragments"
@@ -49,9 +55,16 @@ def search_problem(arguments: dict[str, Any]) -> str | None:
     return None
 
 
+NOT_CONFIGURED = (
+    "Semantic search isn't configured for this deployment (its owner hasn't set openaiKeyParameter); "
+    "search by name fragments with queries"
+)
+
+
 class LeanTools:
-    def __init__(self, control: InstanceControl) -> None:
+    def __init__(self, control: InstanceControl, embedder: QueryEmbedder | None = None) -> None:
         self.control = control
+        self.embedder = embedder
 
     def call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         began = time.monotonic()
@@ -112,8 +125,27 @@ class LeanTools:
             problem = search_problem(arguments)
             if problem:
                 return error_result(problem), "refused", None
-            return self.run("/search", {"queries": arguments["queries"], "limit": arguments.get("limit", 25)})
+            return self.search(arguments)
         return error_result(f"Unknown tool: {name}"), "refused", None
+
+    def search(self, arguments: dict[str, Any]) -> tuple[dict[str, Any], str, str | None]:
+        body: dict[str, Any] = {"limit": arguments.get("limit", 25)}
+        if "queries" in arguments:
+            body["queries"] = arguments["queries"]
+        semantic_error = None
+        if "query" in arguments:
+            if self.embedder is None or not self.embedder.enabled:
+                return error_result(NOT_CONFIGURED), "refused", None
+            try:
+                body["vector"] = self.embedder.embed(arguments["query"])
+            except EmbedError as err:
+                if "queries" not in arguments:
+                    return error_result(f"Couldn't embed the query: {err}"), "unreachable", None
+                semantic_error = f"Couldn't embed the query, so only name matches are shown: {err}"
+        result, outcome, state = self.run("/search", body)
+        if semantic_error and not result.get("isError"):
+            result = text_result({**result["structuredContent"], "semantic_error": semantic_error})
+        return result, outcome, state
 
     def status(self, start: bool) -> dict[str, Any]:
         state = self.control.state()
@@ -132,7 +164,13 @@ class LeanTools:
             if health == "failed":
                 return text_result({"state": "failed", "detail": body.get("error") or "no reason given"})
             if health == "ready":
-                return text_result({"state": "ready", "search": body.get("search", "unavailable")})
+                return text_result(
+                    {
+                        "state": "ready",
+                        "search": body.get("search", "unavailable"),
+                        "semantic_search": body.get("semantic", {"state": "off"}),
+                    }
+                )
             return text_result({"state": health if health == "installing" else "starting"})
         return text_result({"state": state})
 

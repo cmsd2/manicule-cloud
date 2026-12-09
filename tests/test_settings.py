@@ -95,3 +95,13 @@ class TestAlerts:
     def test_bad_email(self, value):
         with pytest.raises(SettingsError, match="alertEmail"):
             settings(alertEmail=value)
+
+    def test_openai_key_parameter(self):
+        assert settings().openai_key_parameter is None
+        assert settings(openaiKeyParameter="/manicule/openai-key").openai_key_parameter == "/manicule/openai-key"
+        assert settings(openaiKeyParameter="openai_key").openai_key_parameter == "openai_key"
+
+    @pytest.mark.parametrize("value", ["has space", "/trailing/", "//double", "a*b"])
+    def test_bad_openai_key_parameter(self, value):
+        with pytest.raises(SettingsError, match="openaiKeyParameter"):
+            settings(openaiKeyParameter=value)

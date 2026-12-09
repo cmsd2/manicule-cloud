@@ -135,3 +135,37 @@ class TestOutputs:
                 }
             },
         )
+
+
+def key_reads(t: Template) -> list[tuple[str, object]]:
+    """(policy's logical id, resource) for every statement allowing ssm:GetParameter."""
+    found = []
+    for logical_id, policy in t.find_resources("AWS::IAM::Policy").items():
+        for statement in policy["Properties"]["PolicyDocument"]["Statement"]:
+            actions = statement["Action"] if isinstance(statement["Action"], list) else [statement["Action"]]
+            if "ssm:GetParameter" in actions:
+                found.append((logical_id, statement["Resource"]))
+    return found
+
+
+class TestOpenAiKey:
+    def test_no_key_no_access(self, default):
+        assert not any("openai" in str(resource) for _, resource in key_reads(default))
+        default.has_resource_properties(
+            "AWS::Lambda::Function",
+            {"Environment": {"Variables": Match.object_like({"OPENAI_KEY_PARAMETER": ""})}},
+        )
+
+    def test_key_readable_by_the_instance_and_the_front_only(self):
+        t = template(openaiKeyParameter="/manicule/openai-key")
+        reads = [(logical_id, resource) for logical_id, resource in key_reads(t) if "openai-key" in str(resource)]
+        assert sorted(logical_id.split("DefaultPolicy")[0] for logical_id, _ in reads) == [
+            "FrontServiceRole",
+            "InstanceRole",
+        ]
+        for _, resource in reads:
+            assert "parameter/manicule/openai-key" in str(resource)
+        t.has_resource_properties(
+            "AWS::Lambda::Function",
+            {"Environment": {"Variables": Match.object_like({"OPENAI_KEY_PARAMETER": "/manicule/openai-key"})}},
+        )

@@ -8,8 +8,9 @@ that turns it on, and what clients see of its progress.
 
 ### Requirement: Searching by meaning
 When semantic search is on, `lean_search` SHALL accept an optional `query`, a
-natural-language string of 1 to 500 characters, alongside or instead of
-`queries`. With `query`, the result SHALL add `matches`: one list of at most
+string of 1 to 500 characters, alongside or instead of `queries`. The
+documentation SHALL tell clients to write it as a Lean-style statement, which
+finds lemmas about twice as often as plain English. With `query`, the result SHALL add `matches`: one list of at most
 `limit` entries, each with the constant's `name`, its `statement` (one line,
 cut at 400 characters), `found_by` (`["semantic"]`, `["name"]` or both) and,
 for semantic hits, its cosine `score`. The list SHALL merge the semantic
@@ -76,12 +77,12 @@ The queue SHALL be ordered: constants among a search's name hits that lack
 vectors first, then constants used by proofs `lean_verify` verified and other
 constants of their modules, then constants in a configured list of common
 areas, then the rest. Changing the order SHALL NOT change which constants are
-queued. Search hits SHALL be embedded within a minute of the search while the
-instance is up.
+queued. Search hits SHALL be embedded within 3 minutes of the search while
+the instance is up.
 
 #### Scenario: A searched name gets embedded
 - **WHEN** a name search returns a constant without a vector and the instance stays up
-- **THEN** the constant has a vector within a minute
+- **THEN** the constant has a vector within 3 minutes
 
 #### Scenario: Used lemmas come next
 - **WHEN** `lean_verify` verifies a proof that uses `Nat.Prime.two_le`

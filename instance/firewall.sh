@@ -3,8 +3,20 @@
 # opens, including to the instance metadata service.  Replies to the
 # forwarder's inbound connections belong to established connections and
 # pass.
+#
+# The embed user (semantic search's job) may reach only DNS, HTTPS and the
+# metadata service, for its role's credentials; nothing else.
 set -euo pipefail
+add() { "$1" -C "${@:2}" 2> /dev/null || "$1" -A "${@:2}"; }
 for tables in iptables ip6tables; do
-  rule=(OUTPUT -m owner --uid-owner lean -m conntrack --ctstate NEW -j REJECT)
-  "$tables" -C "${rule[@]}" 2> /dev/null || "$tables" -A "${rule[@]}"
+  add "$tables" OUTPUT -m owner --uid-owner lean -m conntrack --ctstate NEW -j REJECT
 done
+if id embed > /dev/null 2>&1; then
+  own=(-m owner --uid-owner embed -m conntrack --ctstate NEW)
+  add iptables OUTPUT "${own[@]}" -p udp --dport 53 -j ACCEPT
+  add iptables OUTPUT "${own[@]}" -p tcp --dport 53 -j ACCEPT
+  add iptables OUTPUT "${own[@]}" -p tcp --dport 443 -j ACCEPT
+  add iptables OUTPUT "${own[@]}" -d 169.254.169.254 -p tcp --dport 80 -j ACCEPT
+  add iptables OUTPUT "${own[@]}" -j REJECT
+  add ip6tables OUTPUT "${own[@]}" -j REJECT
+fi

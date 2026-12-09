@@ -9,7 +9,8 @@
           { "file_path": "/var/log/manicule/server.log", "log_group_name": "__LOG_GROUP__", "log_stream_name": "{instance_id}/server" },
           { "file_path": "/var/log/manicule/unpack.log", "log_group_name": "__LOG_GROUP__", "log_stream_name": "{instance_id}/unpack" },
           { "file_path": "/var/log/manicule/idle.log", "log_group_name": "__LOG_GROUP__", "log_stream_name": "{instance_id}/idle" },
-          { "file_path": "/var/log/manicule/index.log", "log_group_name": "__LOG_GROUP__", "log_stream_name": "{instance_id}/index" }
+          { "file_path": "/var/log/manicule/index.log", "log_group_name": "__LOG_GROUP__", "log_stream_name": "{instance_id}/index" },
+          { "file_path": "/var/log/manicule/embed.log", "log_group_name": "__LOG_GROUP__", "log_stream_name": "{instance_id}/embed" }
         ]
       }
     }
