@@ -22,6 +22,8 @@ id lean > /dev/null 2>&1 || useradd --system --home-dir /var/lib/lean --create-h
 # Semantic search's embedding job runs as embed; the server asks it for
 # constants through a spool both can write
 id embed > /dev/null 2>&1 || useradd --system --home-dir /var/lib/embed --create-home --shell /sbin/nologin embed
+# Maxima and aximar-mcp run as maxima, with no network (firewall.sh)
+id maxima > /dev/null 2>&1 || useradd --system --no-create-home --home-dir /tmp --shell /sbin/nologin maxima
 getent group manicule-spool > /dev/null || groupadd --system manicule-spool
 usermod -aG manicule-spool lean
 usermod -aG manicule-spool embed
@@ -83,4 +85,17 @@ fi
 # Build lean_search's index if this version has none (about 8 minutes);
 # does nothing otherwise
 systemctl start --no-block lean-index.service
+# Install Maxima if the configured version or packages aren't (about 12
+# minutes, after Lean's installation); then its server
+if [ "$(python3 -c "import json; print((json.load(open('/etc/manicule/config.json')).get('maxima') or {}).get('enabled', False))")" = True ]; then
+  systemctl enable maxima-server.service
+  systemctl start --no-block maxima-install.service
+  if [ -e /run/manicule-code-changed ]; then
+    systemctl restart maxima-server.service || true
+  else
+    systemctl start maxima-server.service || true
+  fi
+else
+  systemctl disable --now maxima-server.service 2> /dev/null || true
+fi
 systemctl start lean-idle.timer lean-embed.timer

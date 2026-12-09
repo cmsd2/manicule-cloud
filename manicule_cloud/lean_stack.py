@@ -14,6 +14,7 @@ See openspec/changes/lean-verification-mvp/design.md.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from aws_cdk import CfnOutput, Duration, RemovalPolicy, Size, Stack
 from aws_cdk import aws_ec2 as ec2
@@ -30,6 +31,8 @@ from .settings import Settings
 
 ROOT = Path(__file__).resolve().parent.parent
 PORT = 8080
+# aximar-mcp, Maxima's server (maxima-tools)
+MAXIMA_PORT = 8081
 EXCLUDE = ["**/__pycache__", "**/*.pyc", "ruff.toml"]
 
 # Installed by user data at first boot, run at every boot: fetch this
@@ -106,6 +109,11 @@ class ManiculeCloudLeanStack(Stack):
         )
         instance_sg.add_ingress_rule(forwarder_sg, ec2.Port.tcp(PORT), "Lean server, from the forwarder")
         forwarder_sg.add_egress_rule(instance_sg, ec2.Port.tcp(PORT), "To the Lean server")
+        if settings.maxima:
+            instance_sg.add_ingress_rule(
+                forwarder_sg, ec2.Port.tcp(MAXIMA_PORT), "Maxima server (aximar-mcp), from the forwarder"
+            )
+            forwarder_sg.add_egress_rule(instance_sg, ec2.Port.tcp(MAXIMA_PORT), "To the Maxima server")
 
         # Lean and Mathlib live here, so throughput and size change in place
         data = ec2.Volume(
@@ -143,6 +151,11 @@ class ManiculeCloudLeanStack(Stack):
                     "activity_param": activity.parameter_name,
                     "log_group": self.instance_logs.log_group_name,
                     "openai_key_parameter": settings.openai_key_parameter,
+                    "maxima": {
+                        "enabled": settings.maxima,
+                        "version": settings.maxima_version,
+                        "packages": list(settings.maxima_packages),
+                    },
                 }
             ),
         )
@@ -230,7 +243,9 @@ class ManiculeCloudLeanStack(Stack):
 
         self.log_groups: dict[str, logs.LogGroup] = {}
 
-        def function(name: str, directory: str, handler: str, timeout: int, **kwargs) -> lambda_.Function:
+        def function(
+            name: str, directory: str, handler: str, timeout: int, memory: int = 256, **kwargs: Any
+        ) -> lambda_.Function:
             log_group = logs.LogGroup(
                 self, f"{name}Logs", retention=logs.RetentionDays.ONE_MONTH, removal_policy=RemovalPolicy.DESTROY
             )
@@ -243,7 +258,7 @@ class ManiculeCloudLeanStack(Stack):
                 code=lambda_.Code.from_asset(str(ROOT / "lambdas" / directory), exclude=EXCLUDE),
                 handler=handler,
                 timeout=Duration.seconds(timeout),
-                memory_size=256,
+                memory_size=memory,
                 log_group=log_group,
                 **kwargs,
             )
@@ -257,7 +272,11 @@ class ManiculeCloudLeanStack(Stack):
             vpc_subnets=placement,
             allow_public_subnet=True,
             security_groups=[forwarder_sg],
-            environment={"INSTANCE_ADDRESS": instance.instance_private_ip, "INSTANCE_PORT": str(PORT)},
+            environment={
+                "INSTANCE_ADDRESS": instance.instance_private_ip,
+                "INSTANCE_PORT": str(PORT),
+                "MAXIMA_PORT": str(MAXIMA_PORT) if settings.maxima else "",
+            },
         )
 
         front = function(
@@ -271,6 +290,8 @@ class ManiculeCloudLeanStack(Stack):
                 "ACTIVITY_PARAM": activity.parameter_name,
                 "DEPLOYMENT": self.stack_name,
                 "OPENAI_KEY_PARAMETER": settings.openai_key_parameter or "",
+                "MAXIMA": "on" if settings.maxima else "off",
+                "MAXIMA_PACKAGES": ",".join(settings.maxima_packages),
             },
         )
         if key_read:

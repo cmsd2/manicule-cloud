@@ -71,6 +71,7 @@ class TestHealth:
             "error": None,
             "search": "unavailable",
             "semantic": {"state": "off"},
+            "maxima": "off",
         }
 
     def test_failed_unpack(self, instance):
@@ -169,3 +170,37 @@ class TestSearch:
         search.build(str(tmp / "names.db"), iter([("a", "b", "M")]))
         (tmp / "index-version").write_text("v4.36.0\n")
         assert call(url, "/search", {"queries": [["a b"]]})[0] == 400
+
+
+class TestMaximaState:
+    @pytest.fixture
+    def maxima(self, instance, monkeypatch):
+        tmp, service, url = instance
+        monkeypatch.setattr(paths, "MAXIMA", str(tmp / "maxima"))
+        (tmp / "config.json").write_text(json.dumps({"version": "v4.36.0", "maxima": {"enabled": True}}))
+        (tmp / "maxima").mkdir()
+        return tmp / "maxima", service
+
+    def test_installing_until_installed(self, maxima):
+        m, service = maxima
+        assert service.maxima_state() == "installing"
+        (m / "current").mkdir()
+        (m / "current" / ".installed").touch()
+        assert service.maxima_state() == "installed"
+
+    def test_failed_without_an_installation(self, maxima):
+        m, service = maxima
+        (m / ".failed").touch()
+        assert service.maxima_state() == "failed"
+        (m / ".installing").touch()
+        assert service.maxima_state() == "installing"
+
+    def test_a_failed_upgrade_keeps_the_installation(self, maxima):
+        m, service = maxima
+        (m / "current").mkdir()
+        (m / "current" / ".installed").touch()
+        (m / ".failed").touch()
+        assert service.maxima_state() == "installed"
+
+    def test_off(self, instance):
+        assert instance[1].maxima_state() == "off"

@@ -49,9 +49,16 @@ DEFAULTS = {
     "idleMinutes": 30,
     "leanVersion": "v4.36.0",
     "maxRunningHours": 8,
+    "maxima": "on",
+    "maximaPackages": "ax-plots,fullsimp,polyfit",
+    "maximaVersion": "5.50.0",
 }
 
 VERSION = re.compile(r"^v4\.\d+\.\d+$")
+# Maxima releases install-maxima.sh has checksums for
+MAXIMA_VERSIONS = ("5.50.0",)
+# A package name in mxpm's index
+PACKAGE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 # An SSM parameter name: letters, digits and _.-/ (a leading / or none)
 PARAMETER = re.compile(r"^/?[A-Za-z0-9_.\-]+(/[A-Za-z0-9_.\-]+)*$")
@@ -75,6 +82,10 @@ class Settings:
     # A SecureString SSM parameter holding an OpenAI API key; turns on
     # semantic search, which sends queries and statements to OpenAI
     openai_key_parameter: str | None = None
+    # Maxima on the instance, with these mxpm packages in its core image
+    maxima: bool = True
+    maxima_packages: tuple[str, ...] = ("ax-plots", "fullsimp", "polyfit")
+    maxima_version: str = "5.50.0"
     # Only for tests: an AMI to use instead of looking up Amazon Linux 2023
     ami_id: str | None = None
 
@@ -112,6 +123,19 @@ def from_context(get: Any) -> Settings:
     email = get("alertEmail")
     if email is not None and not EMAIL.match(str(email)):
         raise SettingsError(f"alertEmail must be an email address, not {email!r}")
+    maxima = str(value("maxima")).lower()
+    if maxima not in ("on", "off"):
+        raise SettingsError(f"maxima must be on or off, not {maxima!r}")
+    packages = tuple(p.strip() for p in str(value("maximaPackages")).split(",") if p.strip())
+    bad = [p for p in packages if not PACKAGE.match(p)]
+    if bad or len(packages) > 20 or len(set(packages)) != len(packages):
+        raise SettingsError(
+            "maximaPackages must be up to 20 different package names, such as ax-plots,fullsimp, "
+            f"not {bad or packages!r}"
+        )
+    maxima_version = str(value("maximaVersion"))
+    if maxima_version not in MAXIMA_VERSIONS:
+        raise SettingsError(f"maximaVersion must be one of {', '.join(MAXIMA_VERSIONS)}, not {maxima_version!r}")
     key_parameter = get("openaiKeyParameter")
     if key_parameter is not None and (len(str(key_parameter)) > 1011 or not PARAMETER.match(str(key_parameter))):
         raise SettingsError(f"openaiKeyParameter must be an SSM parameter name, not {key_parameter!r}")
@@ -124,5 +148,8 @@ def from_context(get: Any) -> Settings:
         max_running_hours=_int("maxRunningHours", value("maxRunningHours"), 1, 24, "hours"),
         alert_email=str(email) if email else None,
         openai_key_parameter=str(key_parameter) if key_parameter else None,
+        maxima=maxima == "on",
+        maxima_packages=packages,
+        maxima_version=maxima_version,
         ami_id=str(ami) if ami else None,
     )

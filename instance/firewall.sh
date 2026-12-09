@@ -8,8 +8,12 @@
 # metadata service, for its role's credentials; nothing else.
 set -euo pipefail
 add() { "$1" -C "${@:2}" 2> /dev/null || "$1" -A "${@:2}"; }
+# Maxima runs as the maxima user, under the same rule
 for tables in iptables ip6tables; do
   add "$tables" OUTPUT -m owner --uid-owner lean -m conntrack --ctstate NEW -j REJECT
+  if id maxima > /dev/null 2>&1; then
+    add "$tables" OUTPUT -m owner --uid-owner maxima -m conntrack --ctstate NEW -j REJECT
+  fi
 done
 if id embed > /dev/null 2>&1; then
   own=(-m owner --uid-owner embed -m conntrack --ctstate NEW)

@@ -1,0 +1,33 @@
+[Unit]
+Description=Maxima's server (aximar-mcp), for the forwarder on port 8081
+After=lean-firewall.service local-fs.target
+Requires=lean-firewall.service
+RequiresMountsFor=/opt/lean
+ConditionPathExists=/opt/lean/maxima/current/.installed
+
+[Service]
+User=maxima
+Group=maxima
+WorkingDirectory=/tmp
+Environment=PATH=/opt/lean/maxima/current/bin:/opt/lean/maxima/current/gnuplot/bin:/usr/bin:/bin
+Environment=HOME=/tmp
+Environment=MAXIMA_USERDIR=/opt/lean/maxima/current/userdir
+Environment=SBCL_HOME=/opt/lean/maxima/current/sbcl/lib/sbcl
+Environment=AXIMAR_MAXIMA_PATH=/opt/lean/maxima/current/bin/maxima-core
+Environment=AXIMAR_EVAL_TIMEOUT=60
+# Only the forwarder can reach the port (the security group); the lean and
+# maxima users can't open connections to it (firewall.sh)
+ExecStart=/opt/lean/maxima/current/bin/aximar-mcp --http --address 0.0.0.0 --port 8081 --no-auth
+StandardOutput=append:/var/log/manicule/maxima-server.log
+StandardError=inherit
+Restart=always
+RestartSec=2
+# Every Maxima session runs in this unit's cgroup
+MemoryMax=30%
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -39,9 +39,11 @@ class TestNothingExposed:
             assert "CidrIp" not in rule and "CidrIpv6" not in rule, rule
             assert "SourceSecurityGroupId" in rule
 
-    def test_only_port_8080_from_the_forwarder(self, default):
-        (rule,) = all_ingress(default)
-        assert rule["FromPort"] == rule["ToPort"] == 8080 and rule["IpProtocol"] == "tcp"
+    def test_only_the_servers_ports_from_the_forwarder(self, default):
+        rules = all_ingress(default)
+        assert sorted(r["FromPort"] for r in rules) == [8080, 8081]
+        for rule in rules:
+            assert rule["FromPort"] == rule["ToPort"] and rule["IpProtocol"] == "tcp"
 
     def test_nothing_that_charges_by_the_hour(self, default):
         for kind in (
@@ -169,3 +171,50 @@ class TestOpenAiKey:
             "AWS::Lambda::Function",
             {"Environment": {"Variables": Match.object_like({"OPENAI_KEY_PARAMETER": "/manicule/openai-key"})}},
         )
+
+
+class TestMaxima:
+    def ingress_ports(self, t: Template) -> set[int]:
+        return {rule.get("FromPort") for rule in all_ingress(t)}
+
+    def test_port_open_to_the_forwarder_only(self, default):
+        assert self.ingress_ports(default) == {8080, 8081}
+        default.has_resource_properties(
+            "AWS::Lambda::Function",
+            {
+                "Environment": {
+                    "Variables": Match.object_like({"MAXIMA": "on", "MAXIMA_PACKAGES": "ax-plots,fullsimp,polyfit"})
+                }
+            },
+        )
+
+    def test_off_closes_the_port(self):
+        t = template(maxima="off")
+        assert self.ingress_ports(t) == {8080}
+        t.has_resource_properties(
+            "AWS::Lambda::Function", {"Environment": {"Variables": Match.object_like({"MAXIMA": "off"})}}
+        )
+
+    def test_config_carries_the_settings(self):
+        t = template(maximaPackages="ax-plots,numerics")
+        configs = [
+            p["Properties"]["Value"]
+            for p in t.find_resources("AWS::SSM::Parameter").values()
+            if "maxima" in str(p["Properties"].get("Value"))
+        ]
+        assert configs and '"packages":["ax-plots","numerics"]' in str(configs[0])
+
+
+def test_rule_descriptions_use_allowed_characters(default):
+    import re
+
+    allowed = re.compile(r"^[a-zA-Z0-9. _\-:/()#,@\[\]+=&;{}!$*]{0,255}$")
+    descriptions = []
+    for kind in ("AWS::EC2::SecurityGroupIngress", "AWS::EC2::SecurityGroupEgress", "AWS::EC2::SecurityGroup"):
+        for resource in default.find_resources(kind).values():
+            props = resource["Properties"]
+            descriptions.append(props.get("Description", ""))
+            for rule in props.get("SecurityGroupIngress", []) + props.get("SecurityGroupEgress", []):
+                descriptions.append(rule.get("Description", ""))
+    bad = [d for d in descriptions if not allowed.match(d)]
+    assert not bad, bad

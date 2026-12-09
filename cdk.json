@@ -18,6 +18,9 @@
     "idleMinutes": 30,
     "leanVersion": "v4.36.0",
     "maxRunningHours": 8,
+    "maxima": "on",
+    "maximaPackages": "ax-plots,fullsimp,polyfit",
+    "maximaVersion": "5.50.0",
     "@aws-cdk/core:defaultCrossStackReferences": "strong"
   }
 }

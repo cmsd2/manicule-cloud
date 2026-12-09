@@ -17,6 +17,9 @@ INDEX_VERSION = f"{SEARCH}/version"
 INDEX_FORMAT = f"{SEARCH}/format"
 INDEX_BUILDING = f"{SEARCH}/.building"
 
+# Maxima (install-maxima.sh): the installation in use, and its markers
+MAXIMA = os.environ.get("MANICULE_MAXIMA", f"{LEAN}/maxima")
+
 # Semantic search (embeddings.py, embed_job.py): the embed user's store, and
 # the spool where the server asks it to embed some constants sooner
 EMBED_DB = os.environ.get("MANICULE_EMBED_DB", f"{LEAN}/embed/embed.db")

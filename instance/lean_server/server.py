@@ -87,6 +87,23 @@ class Service:
                 log.error("Loading semantic search's vectors failed: %r", err)
             time.sleep(1 if state != "ready" else 5)
 
+    def maxima_state(self) -> str:
+        """off, installing, failed or installed, from install-maxima.sh's
+        files.  installed means aximar-mcp has an installation to serve;
+        the front pings it to know it's up."""
+        try:
+            with open(paths.CONFIG) as f:
+                enabled = (json.load(f).get("maxima") or {}).get("enabled", False)
+        except (OSError, ValueError):
+            enabled = False
+        if not enabled:
+            return "off"
+        if os.path.exists(f"{paths.MAXIMA}/current/.installed"):
+            return "installed"
+        if os.path.exists(f"{paths.MAXIMA}/.failed") and not os.path.exists(f"{paths.MAXIMA}/.installing"):
+            return "failed"
+        return "installing"
+
     def search_state(self) -> str:
         """ready, building, or unavailable (not built for this version)."""
         try:
@@ -175,6 +192,7 @@ def make_handler(service: Service) -> type[BaseHTTPRequestHandler]:
                         "error": service.error,
                         "search": service.search_state(),
                         "semantic": service.semantic.status(),
+                        "maxima": service.maxima_state(),
                     },
                 )
             else:

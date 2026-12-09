@@ -22,6 +22,9 @@ class TestDefaults:
             "idleMinutes": 30,
             "leanVersion": "v4.36.0",
             "maxRunningHours": 8,
+            "maxima": "on",
+            "maximaPackages": "ax-plots,fullsimp,polyfit",
+            "maximaVersion": "5.50.0",
         }
 
 
@@ -105,3 +108,28 @@ class TestAlerts:
     def test_bad_openai_key_parameter(self, value):
         with pytest.raises(SettingsError, match="openaiKeyParameter"):
             settings(openaiKeyParameter=value)
+
+    def test_maxima_defaults(self):
+        s = settings()
+        assert s.maxima is True
+        assert s.maxima_packages == ("ax-plots", "fullsimp", "polyfit")
+        assert s.maxima_version == "5.50.0"
+
+    def test_maxima_off(self):
+        assert settings(maxima="off").maxima is False
+        assert settings(maxima="OFF").maxima is False
+
+    def test_maxima_packages(self):
+        assert settings(maximaPackages="ax-plots, numerics").maxima_packages == ("ax-plots", "numerics")
+
+    @pytest.mark.parametrize("value", ["Ax-Plots", "ax plots", "ax-plots,ax-plots", "../evil", ",".join("p" * 21)])
+    def test_bad_maxima_packages(self, value):
+        with pytest.raises(SettingsError, match="maximaPackages"):
+            settings(maximaPackages=value if not value.startswith("ppp") else ",".join(f"p{i}" for i in range(21)))
+
+    @pytest.mark.parametrize(
+        ("name", "value"), [("maxima", "maybe"), ("maximaVersion", "6.0"), ("maximaVersion", "v5.50.0")]
+    )
+    def test_bad_maxima_settings(self, name, value):
+        with pytest.raises(SettingsError, match=name):
+            settings(**{name: value})
