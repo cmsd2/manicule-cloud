@@ -54,7 +54,11 @@ class QueryEmbedder:
 
     def embed(self, text: str) -> str:
         """The query's vector: base64 of 512 little-endian float32 values."""
-        body = json.dumps({"model": MODEL, "input": text, "dimensions": DIMENSIONS, "encoding_format": "base64"})
+        return self.embed_many([text])[0]
+
+    def embed_many(self, texts: list[str]) -> list[str]:
+        """Vectors for several texts, in order, from one request."""
+        body = json.dumps({"model": MODEL, "input": texts, "dimensions": DIMENSIONS, "encoding_format": "base64"})
         request = urllib.request.Request(
             URL,
             data=body.encode(),
@@ -62,7 +66,11 @@ class QueryEmbedder:
         )
         try:
             with self.opener(request, timeout=TIMEOUT) as response:
-                return json.loads(response.read())["data"][0]["embedding"]
+                data = sorted(json.loads(response.read())["data"], key=lambda d: d["index"])
+            vectors = [d["embedding"] for d in data]
+            if len(vectors) != len(texts):
+                raise EmbedError("OpenAI's answer had the wrong number of embeddings")
+            return vectors
         except urllib.error.HTTPError as err:
             raise EmbedError(f"OpenAI answered {err.code}") from None
         except (urllib.error.URLError, TimeoutError, OSError) as err:

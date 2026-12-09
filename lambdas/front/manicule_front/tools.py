@@ -38,8 +38,16 @@ def search_problem(arguments: dict[str, Any]) -> str | None:
     query = arguments.get("query")
     if query is not None and (not isinstance(query, str) or not 1 <= len(query) <= 500):
         return "query must be a string of 1 to 500 characters"
+    statements = arguments.get("statements")
+    if statements is not None:
+        if query is not None:
+            return "give query or statements, not both"
+        if not isinstance(statements, list) or not 1 <= len(statements) <= 10:
+            return "statements must be a list of 1 to 10 strings"
+        if not all(isinstance(s, str) and 1 <= len(s) <= 500 for s in statements):
+            return "each statement must be a string of 1 to 500 characters"
     queries = arguments.get("queries")
-    if queries is None and query is not None:
+    if queries is None and (query is not None or statements is not None):
         queries = []
     elif not isinstance(queries, list) or not 1 <= len(queries) <= 10:
         return "queries must be a list of 1 to 10 queries (or give query)"
@@ -133,11 +141,14 @@ class LeanTools:
         if "queries" in arguments:
             body["queries"] = arguments["queries"]
         semantic_error = None
-        if "query" in arguments:
+        if "query" in arguments or "statements" in arguments:
             if self.embedder is None or not self.embedder.enabled:
                 return error_result(NOT_CONFIGURED), "refused", None
             try:
-                body["vector"] = self.embedder.embed(arguments["query"])
+                if "query" in arguments:
+                    body["vector"] = self.embedder.embed(arguments["query"])
+                else:
+                    body["vectors"] = self.embedder.embed_many(arguments["statements"])
             except EmbedError as err:
                 if "queries" not in arguments:
                     return error_result(f"Couldn't embed the query: {err}"), "unreachable", None

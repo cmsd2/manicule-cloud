@@ -367,7 +367,7 @@ class TestSemanticQuery:
         assert sent["body"] == {"limit": 5, "vector": self.VECTOR}
         url, auth, body = self.sent[0]
         assert url.endswith("/v1/embeddings") and auth == "Bearer sk-test"
-        assert body["dimensions"] == 512 and body["input"] == "Irrational √2"
+        assert body["dimensions"] == 512 and body["input"] == ["Irrational √2"]
 
     def test_key_is_cached(self):
         aws = FakeAws("running", health=["ready"])
@@ -411,3 +411,54 @@ class TestSemanticQuery:
         aws.invoke = invoke
         result = call(make_tools(aws), {"method": "tools/call", "params": {"name": "lean_status"}})["result"]
         assert result["structuredContent"]["semantic_search"] == {"state": "on", "coverage": 0.34}
+
+
+class TestStatements:
+    call = TestSemanticQuery.call
+
+    def tools(self, aws: FakeAws, parameter: str | None = "/manicule/key", fail: bool = False, count: int = 2):
+        from manicule_front.embedder import QueryEmbedder
+
+        self.sent = []
+
+        def opener(request, timeout):
+            body = json.loads(request.data)
+            self.sent.append(body)
+            if fail:
+                raise OSError("network down")
+            # Out of order, as OpenAI may return them
+            data = [{"index": i, "embedding": f"V{i}"} for i in reversed(range(len(body["input"])))]
+            return FakeResponse(json.dumps({"data": data}).encode())
+
+        self.ssm = FakeSsm()
+        clock = Clock()
+        control = InstanceControl(aws, aws, aws, "i-1", "forwarder", "/activity", clock=clock, sleep=clock.sleep)
+        return LeanTools(control, QueryEmbedder(self.ssm, parameter, opener=opener))
+
+    def test_statements_in_one_request(self):
+        aws = FakeAws("running", health=["ready"])
+        aws.check_reply = {"status": 200, "body": {"matches_by_statement": [[], []]}}
+        result = self.call(self.tools(aws), {"statements": ["Irrational √2", "0 < Real.pi"], "queries": [["pi"]]})
+        assert result["structuredContent"] == {"matches_by_statement": [[], []]}
+        assert len(self.sent) == 1 and self.sent[0]["input"] == ["Irrational √2", "0 < Real.pi"]
+        [sent] = [e for e in aws.forwarded if e["path"] == "/search"]
+        assert sent["body"]["vectors"] == ["V0", "V1"] and sent["body"]["queries"] == [["pi"]]
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            {"statements": []},
+            {"statements": ["x"] * 11},
+            {"statements": [""]},
+            {"statements": ["x"], "query": "y"},
+            {"statements": "x"},
+        ],
+    )
+    def test_bad_statements(self, arguments):
+        aws = FakeAws("running", health=["ready"])
+        assert self.call(self.tools(aws), arguments)["isError"]
+
+    def test_statements_without_key_refused(self):
+        aws = FakeAws("running", health=["ready"])
+        result = self.call(self.tools(aws, parameter=None), {"statements": ["x"]})
+        assert result["isError"] and "isn't configured" in result["structuredContent"]["error"]

@@ -236,6 +236,7 @@ Arguments:
 |---|---|---|
 | `queries` | array of 1 to 10 queries, optional if `query` is given | Each query is an array of 1 to 4 fragments, each 1 to 64 characters from `A-Z a-z 0-9 _ . '` |
 | `query` | string, 1 to 500 characters, optional | Semantic search: what the lemma says. Only where `lean_status` reports `semantic_search` on; refused otherwise |
+| `statements` | array of 1 to 10 strings, each 1 to 500 characters, optional | Several semantic searches in one call, in place of `query` (not with it): one OpenAI request, and one list in `matches_by_statement` per statement |
 | `limit` | integer, optional | Results per query, and the length of `matches`; 1 to 100, default 25 |
 
 A name matches a query when it contains every fragment, ignoring case, as a
@@ -282,6 +283,27 @@ of a sum". In a test of 20 questions with known answers, statements found the
 answer in the top 10 for 16, plain English for 8. Send name fragments too
 when you can guess them: some lemmas, such as `sq_nonneg`, are easier to find
 by name, and a constant both matchers find ranks first.
+
+**Several statements.** With `statements`, the result has
+`matches_by_statement` in place of `matches`: one list per statement, in the
+order given, each ranked as `matches` is and fused with the same name
+matches of `queries`:
+
+```json
+{"statements": ["Irrational √2", "0 < Real.pi"], "queries": [["pi", "pos"]], "limit": 5}
+```
+
+```json
+{"results": [["Real.pi_pos : 0 < Real.pi", "…"]],
+ "matches_by_statement": [
+   [{"name": "irrational_sqrt_two", "statement": "Irrational √2", "found_by": ["semantic"], "score": 0.82}, "…"],
+   [{"name": "Real.pi_pos", "statement": "0 < Real.pi", "found_by": ["name", "semantic"], "score": 0.9}, "…"]
+ ]}
+```
+
+Send a turn's searches as one call: each call that finds no idle instance
+of the service's front pays a cold start, so separate calls sent at once
+cost more than one call with them all.
 
 Semantic search covers constants as the service embeds them; `lean_status`
 reports the coverage. If OpenAI can't embed the query, the result has the

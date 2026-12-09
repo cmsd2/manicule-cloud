@@ -81,6 +81,14 @@ TOOLS = [
                     "description": "What the lemma says, as a Lean statement; needs semantic search on this "
                     "deployment (see lean_status)",
                 },
+                "statements": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 10,
+                    "items": {"type": "string", "minLength": 1, "maxLength": 500},
+                    "description": "Several queries' worth of Lean statements in one call, in place of query; "
+                    "matches_by_statement then has one list per statement",
+                },
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 25},
             },
             "additionalProperties": False,

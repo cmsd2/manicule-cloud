@@ -284,6 +284,9 @@ class ManiculeCloudLeanStack(Stack):
             "front",
             "manicule_front.handler.handler",
             120,
+            # A Lambda's CPU grows with its memory: at 256 MB a fresh
+            # instance's first request took about 4 s, mostly boto3 and TLS
+            memory=1024,
             environment={
                 "INSTANCE_ID": instance.instance_id,
                 "FORWARDER": forwarder.function_name,

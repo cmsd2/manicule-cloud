@@ -8,6 +8,9 @@ import json
 import os
 from typing import Any
 
+import boto3  # at init, not on the first request
+from botocore.config import Config
+
 from . import mcp
 from .embedder import QueryEmbedder
 from .instance import InstanceControl
@@ -19,9 +22,6 @@ _tools: LeanTools | None = None
 def tools() -> LeanTools:
     global _tools
     if _tools is None:
-        import boto3
-        from botocore.config import Config
-
         control = InstanceControl(
             ec2=boto3.client("ec2"),
             # The forwarder can take up to its 90 s timeout; botocore's default

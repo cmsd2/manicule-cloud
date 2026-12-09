@@ -9,9 +9,11 @@ touches the activity file the idle timer reads.
 
 from __future__ import annotations
 
+import faulthandler
 import json
 import logging
 import os
+import signal
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -125,21 +127,32 @@ class Service:
         if index_state != "ready":
             return 503, {"error": "the search index isn't built; see the instance's index log", "state": "failed"}
         vector_text = body.get("vector")
+        vector_texts = body.get("vectors")
+        semantic_given = vector_text is not None or vector_texts is not None
         try:
-            queries, limit = search.parse(body, optional=vector_text is not None)
+            queries, limit = search.parse(body, optional=semantic_given)
         except search.Refused as err:
             return 400, {"error": str(err)}
         rows = search.Index(paths.INDEX).rows(queries, limit) if queries else []
         result: dict[str, Any] = {}
         if queries:
             result["results"] = [[f"{n} : {search.shorten(s)}" for n, s in hits] for hits in rows]
+        if semantic_given and not semantic.enabled():
+            return 400, {"error": "semantic search isn't configured for this deployment"}
         if vector_text is not None:
-            if not semantic.enabled():
-                return 400, {"error": "semantic search isn't configured for this deployment"}
             vector = semantic.decode_vector(vector_text)
             if vector is None:
                 return 400, {"error": "vector must be base64 of 512 float32 values"}
             result["matches"] = semantic.merge(rows, self.semantic.nearest(vector, 4 * limit), limit)
+        if vector_texts is not None:
+            if not isinstance(vector_texts, list) or not 1 <= len(vector_texts) <= 10:
+                return 400, {"error": "vectors must be a list of 1 to 10 vectors"}
+            vectors = [semantic.decode_vector(v) for v in vector_texts]
+            if any(v is None for v in vectors):
+                return 400, {"error": "each vector must be base64 of 512 float32 values"}
+            result["matches_by_statement"] = [
+                semantic.merge(rows, self.semantic.nearest(v, 4 * limit), limit) for v in vectors
+            ]
         semantic.spool({"searched": self.semantic.missing([n for hits in rows for n, _ in hits])})
         return 200, result
 
@@ -232,6 +245,10 @@ def make_handler(service: Service) -> type[BaseHTTPRequestHandler]:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    # A crash writes every thread's stack to the log, and `kill -USR1`
+    # writes them from a running (or stuck) server
+    faulthandler.enable(all_threads=True)
+    faulthandler.register(signal.SIGUSR1, all_threads=True)
     service = Service()
     threading.Thread(target=service.warm, daemon=True).start()
     port = int(os.environ.get("MANICULE_PORT", "8080"))

@@ -178,3 +178,34 @@ class TestServerSearch:
 
     def test_bad_vector(self, service):
         assert service.run_search({"vector": "AAAA"})[0] == 400
+
+
+class TestServerStatements:
+    @pytest.fixture
+    def service(self, instance, monkeypatch):
+        from lean_server import server
+
+        monkeypatch.setattr(paths, "INSTALLED", str(instance / "installed"))
+        monkeypatch.setattr(paths, "INDEX_BUILDING", str(instance / ".building"))
+        (instance / "installed").write_text("v4.36.0\n")
+        (instance / "config.json").write_text(json.dumps({"version": "v4.36.0", "openai_key_parameter": "/k"}))
+        s = server.Service()
+        s.semantic.refresh(force=True)
+        return s
+
+    def vector(self, i: int) -> str:
+        return base64.b64encode(unit(i).astype("<f4").tobytes()).decode()
+
+    def test_one_list_per_statement_in_order(self, service):
+        status, body = service.run_search({"vectors": [self.vector(1), self.vector(0)], "limit": 1})
+        assert status == 200
+        assert [m[0]["name"] for m in body["matches_by_statement"]] == ["Real.exp_add", "irrational_sqrt_two"]
+
+    def test_each_list_fused_with_names(self, service):
+        status, body = service.run_search({"vectors": [self.vector(0)], "queries": [["sqrt"]], "limit": 2})
+        assert body["matches_by_statement"][0][0]["found_by"] == ["name", "semantic"]
+        assert body["results"] == [["irrational_sqrt_two : Irrational √2"]]
+
+    @pytest.mark.parametrize("vectors", [[], ["AAAA"], "x"])
+    def test_bad_vectors(self, service, vectors):
+        assert service.run_search({"vectors": vectors})[0] == 400
