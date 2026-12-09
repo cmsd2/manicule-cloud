@@ -1,0 +1,158 @@
+[
+ {
+  "q": "the square root of two is irrational",
+  "a": [
+   "irrational_sqrt_two"
+  ]
+ },
+ {
+  "q": "there are infinitely many prime numbers",
+  "a": [
+   "Nat.exists_infinite_primes",
+   "Nat.infinite_setOf_prime",
+   "Nat.not_bddAbove_setOf_prime"
+  ]
+ },
+ {
+  "q": "if a prime divides a product it divides one of the factors",
+  "a": [
+   "Nat.Prime.dvd_mul",
+   "Prime.dvd_or_dvd",
+   "Nat.Prime.dvd_mul_of_dvd_left"
+  ]
+ },
+ {
+  "q": "sum of a finite geometric series",
+  "a": [
+   "geom_sum_eq",
+   "geom_sum_def",
+   "geom_series_def",
+   "geom_sum_mul"
+  ]
+ },
+ {
+  "q": "the derivative of sine is cosine",
+  "a": [
+   "Real.deriv_sin",
+   "Real.hasDerivAt_sin"
+  ]
+ },
+ {
+  "q": "triangle inequality for absolute value",
+  "a": [
+   "abs_add",
+   "abs_add_le",
+   "abs_sub_le"
+  ]
+ },
+ {
+  "q": "the square of a real number is nonnegative",
+  "a": [
+   "sq_nonneg",
+   "pow_two_nonneg",
+   "mul_self_nonneg"
+  ]
+ },
+ {
+  "q": "arithmetic mean is at least the geometric mean for two numbers",
+  "a": [
+   "two_mul_le_add_sq",
+   "add_pow_le_pow_mul_pow_of_sq_le_sq",
+   "Real.add_sq_le_sq_add_sq",
+   "Real.inner_le_nnorm_mul_nnorm",
+   "Real.geom_mean_le_arith_mean2_weighted"
+  ]
+ },
+ {
+  "q": "intermediate value theorem on a closed interval",
+  "a": [
+   "intermediate_value_Icc",
+   "intermediate_value_Icc'",
+   "intermediate_value_uIcc"
+  ]
+ },
+ {
+  "q": "exponential of a sum is the product of exponentials",
+  "a": [
+   "Real.exp_add",
+   "Complex.exp_add",
+   "NormedSpace.exp_add"
+  ]
+ },
+ {
+  "q": "logarithm of a product is the sum of logarithms",
+  "a": [
+   "Real.log_mul"
+  ]
+ },
+ {
+  "q": "fundamental theorem of calculus: integral of a derivative",
+  "a": [
+   "intervalIntegral.integral_eq_sub_of_hasDerivAt",
+   "intervalIntegral.integral_deriv_eq_sub",
+   "intervalIntegral.integral_deriv_eq_sub'"
+  ]
+ },
+ {
+  "q": "the gcd of two numbers divides the first one",
+  "a": [
+   "Nat.gcd_dvd_left",
+   "Int.gcd_dvd_left",
+   "gcd_dvd_left"
+  ]
+ },
+ {
+  "q": "Bezout's identity for integers",
+  "a": [
+   "Nat.gcd_eq_gcd_ab",
+   "Int.gcd_eq_gcd_ab",
+   "Int.exists_gcd_one",
+   "Int.gcd_dvd_iff"
+  ]
+ },
+ {
+  "q": "every natural number other than one has a prime factor",
+  "a": [
+   "Nat.exists_prime_and_dvd"
+  ]
+ },
+ {
+  "q": "binomial theorem: expansion of (x + y)^n",
+  "a": [
+   "add_pow",
+   "Commute.add_pow"
+  ]
+ },
+ {
+  "q": "sine squared plus cosine squared equals one",
+  "a": [
+   "Real.sin_sq_add_cos_sq",
+   "Real.cos_sq_add_sin_sq",
+   "sin_sq_add_cos_sq",
+   "Complex.sin_sq_add_cos_sq"
+  ]
+ },
+ {
+  "q": "1/n tends to zero as n goes to infinity",
+  "a": [
+   "tendsto_one_div_atTop_nhds_zero_nat",
+   "tendsto_inverse_atTop_nhds_zero_nat",
+   "tendsto_const_div_atTop_nhds_zero_nat"
+  ]
+ },
+ {
+  "q": "pi is a positive number",
+  "a": [
+   "Real.pi_pos",
+   "Real.pi_nonneg"
+  ]
+ },
+ {
+  "q": "a continuous function on a compact set attains its maximum",
+  "a": [
+   "IsCompact.exists_isMaxOn",
+   "IsCompact.exists_forall_ge",
+   "ContinuousOn.exists_isMaxOn'"
+  ]
+ }
+]

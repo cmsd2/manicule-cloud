@@ -1,0 +1,158 @@
+[
+ {
+  "q": "Irrational √2",
+  "a": [
+   "irrational_sqrt_two"
+  ]
+ },
+ {
+  "q": "∀ (n : ℕ), ∃ p, n ≤ p ∧ Nat.Prime p",
+  "a": [
+   "Nat.exists_infinite_primes",
+   "Nat.infinite_setOf_prime",
+   "Nat.not_bddAbove_setOf_prime"
+  ]
+ },
+ {
+  "q": "Nat.Prime p → p ∣ m * n → p ∣ m ∨ p ∣ n",
+  "a": [
+   "Nat.Prime.dvd_mul",
+   "Prime.dvd_or_dvd",
+   "Nat.Prime.dvd_mul_of_dvd_left"
+  ]
+ },
+ {
+  "q": "∑ i ∈ Finset.range n, x ^ i = (x ^ n - 1) / (x - 1)",
+  "a": [
+   "geom_sum_eq",
+   "geom_sum_def",
+   "geom_series_def",
+   "geom_sum_mul"
+  ]
+ },
+ {
+  "q": "deriv Real.sin = Real.cos",
+  "a": [
+   "Real.deriv_sin",
+   "Real.hasDerivAt_sin"
+  ]
+ },
+ {
+  "q": "|a + b| ≤ |a| + |b|",
+  "a": [
+   "abs_add",
+   "abs_add_le",
+   "abs_sub_le"
+  ]
+ },
+ {
+  "q": "∀ (a : ℝ), 0 ≤ a ^ 2",
+  "a": [
+   "sq_nonneg",
+   "pow_two_nonneg",
+   "mul_self_nonneg"
+  ]
+ },
+ {
+  "q": "2 * a * b ≤ a ^ 2 + b ^ 2",
+  "a": [
+   "two_mul_le_add_sq",
+   "add_pow_le_pow_mul_pow_of_sq_le_sq",
+   "Real.add_sq_le_sq_add_sq",
+   "Real.inner_le_nnorm_mul_nnorm",
+   "Real.geom_mean_le_arith_mean2_weighted"
+  ]
+ },
+ {
+  "q": "a ≤ b → ContinuousOn f (Set.Icc a b) → Set.Icc (f a) (f b) ⊆ f '' Set.Icc a b",
+  "a": [
+   "intermediate_value_Icc",
+   "intermediate_value_Icc'",
+   "intermediate_value_uIcc"
+  ]
+ },
+ {
+  "q": "Real.exp (x + y) = Real.exp x * Real.exp y",
+  "a": [
+   "Real.exp_add",
+   "Complex.exp_add",
+   "NormedSpace.exp_add"
+  ]
+ },
+ {
+  "q": "x ≠ 0 → y ≠ 0 → Real.log (x * y) = Real.log x + Real.log y",
+  "a": [
+   "Real.log_mul"
+  ]
+ },
+ {
+  "q": "∫ x in a..b, deriv f x = f b - f a",
+  "a": [
+   "intervalIntegral.integral_eq_sub_of_hasDerivAt",
+   "intervalIntegral.integral_deriv_eq_sub",
+   "intervalIntegral.integral_deriv_eq_sub'"
+  ]
+ },
+ {
+  "q": "Nat.gcd m n ∣ m",
+  "a": [
+   "Nat.gcd_dvd_left",
+   "Int.gcd_dvd_left",
+   "gcd_dvd_left"
+  ]
+ },
+ {
+  "q": "↑(Nat.gcd x y) = ↑x * Nat.gcdA x y + ↑y * Nat.gcdB x y",
+  "a": [
+   "Nat.gcd_eq_gcd_ab",
+   "Int.gcd_eq_gcd_ab",
+   "Int.exists_gcd_one",
+   "Int.gcd_dvd_iff"
+  ]
+ },
+ {
+  "q": "n ≠ 1 → ∃ p, Nat.Prime p ∧ p ∣ n",
+  "a": [
+   "Nat.exists_prime_and_dvd"
+  ]
+ },
+ {
+  "q": "(x + y) ^ n = ∑ k ∈ Finset.range (n + 1), x ^ k * y ^ (n - k) * ↑(n.choose k)",
+  "a": [
+   "add_pow",
+   "Commute.add_pow"
+  ]
+ },
+ {
+  "q": "Real.sin x ^ 2 + Real.cos x ^ 2 = 1",
+  "a": [
+   "Real.sin_sq_add_cos_sq",
+   "Real.cos_sq_add_sin_sq",
+   "sin_sq_add_cos_sq",
+   "Complex.sin_sq_add_cos_sq"
+  ]
+ },
+ {
+  "q": "Filter.Tendsto (fun n : ℕ => 1 / (n : ℝ)) Filter.atTop (nhds 0)",
+  "a": [
+   "tendsto_one_div_atTop_nhds_zero_nat",
+   "tendsto_inverse_atTop_nhds_zero_nat",
+   "tendsto_const_div_atTop_nhds_zero_nat"
+  ]
+ },
+ {
+  "q": "0 < Real.pi",
+  "a": [
+   "Real.pi_pos",
+   "Real.pi_nonneg"
+  ]
+ },
+ {
+  "q": "IsCompact s → s.Nonempty → ContinuousOn f s → ∃ x ∈ s, IsMaxOn f s x",
+  "a": [
+   "IsCompact.exists_isMaxOn",
+   "IsCompact.exists_forall_ge",
+   "ContinuousOn.exists_isMaxOn'"
+  ]
+ }
+]
