@@ -70,6 +70,15 @@ and `LEAN_SYSROOT` pointing into the tmpfs. All of Mathlib stays on the data
 volume, for `full_mathlib` checks, which import from disk (about a minute
 cold).
 
+The archive holds the files of every module Lean reports importing
+(`env.header.moduleNames`), plus every file it has mapped. The spike listed
+only mapped files, from `/proc/<pid>/maps`, and that misses modules at random:
+Lean maps each `.olean` at a fixed address and reads it into memory instead
+when that address is taken. A reinstall during testing hit this, and the
+import from memory came back empty. The installer now also unpacks the
+archive into a scratch tmpfs and imports from it, with the `Real.sin` probe,
+before marking the version installed.
+
 ### Front door: two Lambdas, no NAT, no endpoints
 - **Front** (not in a VPC): a Function URL with `AWS_IAM` auth. It speaks
   MCP, calls the EC2 API to start the instance and read its state, and

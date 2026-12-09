@@ -127,6 +127,10 @@ class ManiculeCloudLeanStack(Stack):
             description="When the Lean service was last used (Unix time), for the reaper",
         )
         files = s3_assets.Asset(self, "InstanceFiles", path=str(ROOT / "instance"), exclude=EXCLUDE)
+        # The instance's own logs, shipped by the CloudWatch agent
+        self.instance_logs = logs.LogGroup(
+            self, "InstanceLogs", retention=logs.RetentionDays.ONE_MONTH, removal_policy=RemovalPolicy.DESTROY
+        )
         config = ssm.StringParameter(
             self,
             "Config",
@@ -137,6 +141,7 @@ class ManiculeCloudLeanStack(Stack):
                     "version": settings.lean_version,
                     "idle_minutes": settings.idle_minutes,
                     "activity_param": activity.parameter_name,
+                    "log_group": self.instance_logs.log_group_name,
                 }
             ),
         )
@@ -150,6 +155,13 @@ class ManiculeCloudLeanStack(Stack):
         files.grant_read(role)
         config.grant_read(role)
         activity.grant_write(role)
+        self.instance_logs.grant_write(role)
+        role.add_to_policy(
+            iam.PolicyStatement(
+                actions=["logs:DescribeLogStreams", "logs:DescribeLogGroups"],
+                resources=[self.instance_logs.log_group_arn],
+            )
+        )
 
         user_data = ec2.UserData.for_linux()
         user_data.add_commands(
@@ -206,10 +218,13 @@ class ManiculeCloudLeanStack(Stack):
         )
         instance_arn = Stack.of(self).format_arn(service="ec2", resource="instance", resource_name=instance.instance_id)
 
+        self.log_groups: dict[str, logs.LogGroup] = {}
+
         def function(name: str, directory: str, handler: str, timeout: int, **kwargs) -> lambda_.Function:
             log_group = logs.LogGroup(
                 self, f"{name}Logs", retention=logs.RetentionDays.ONE_MONTH, removal_policy=RemovalPolicy.DESTROY
             )
+            self.log_groups[name] = log_group
             return lambda_.Function(
                 self,
                 name,
@@ -244,6 +259,7 @@ class ManiculeCloudLeanStack(Stack):
                 "INSTANCE_ID": instance.instance_id,
                 "FORWARDER": forwarder.function_name,
                 "ACTIVITY_PARAM": activity.parameter_name,
+                "DEPLOYMENT": self.stack_name,
             },
         )
         front.add_to_role_policy(iam.PolicyStatement(actions=["ec2:StartInstances"], resources=[instance_arn]))
@@ -261,6 +277,7 @@ class ManiculeCloudLeanStack(Stack):
                 "INSTANCE_ID": instance.instance_id,
                 "ACTIVITY_PARAM": activity.parameter_name,
                 "IDLE_MINUTES": str(settings.idle_minutes),
+                "DEPLOYMENT": self.stack_name,
             },
         )
         reaper.add_to_role_policy(iam.PolicyStatement(actions=["ec2:StopInstances"], resources=[instance_arn]))
@@ -290,6 +307,7 @@ class ManiculeCloudLeanStack(Stack):
 
         self.instance = instance
         self.front = front
+        self.reaper = reaper
         CfnOutput(self, "EndpointUrl", value=url.url, description="The MCP endpoint (SigV4, service lambda)")
         CfnOutput(
             self,
@@ -299,3 +317,6 @@ class ManiculeCloudLeanStack(Stack):
         )
         CfnOutput(self, "InstanceId", value=instance.instance_id)
         CfnOutput(self, "DataVolumeId", value=data.volume_id)
+        CfnOutput(self, "InstanceLogGroup", value=self.instance_logs.log_group_name)
+        CfnOutput(self, "FrontLogGroup", value=self.log_groups["Front"].log_group_name)
+        CfnOutput(self, "ReaperLogGroup", value=self.log_groups["Reaper"].log_group_name)

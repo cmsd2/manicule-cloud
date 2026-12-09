@@ -48,9 +48,11 @@ DEFAULTS = {
     "dataVolumeGb": 30,
     "idleMinutes": 30,
     "leanVersion": "v4.36.0",
+    "maxRunningHours": 8,
 }
 
 VERSION = re.compile(r"^v4\.\d+\.\d+$")
+EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 class SettingsError(ValueError):
@@ -64,6 +66,10 @@ class Settings:
     data_volume_gb: int
     idle_minutes: int
     lean_version: str
+    # Alert when the instance has run continuously for this long
+    max_running_hours: int = 8
+    # Subscribed to the alert topic, if set
+    alert_email: str | None = None
     # Only for tests: an AMI to use instead of looking up Amazon Linux 2023
     ami_id: str | None = None
 
@@ -98,11 +104,16 @@ def from_context(get: Any) -> Settings:
     if not VERSION.match(version):
         raise SettingsError(f"leanVersion must be a Mathlib release tag such as v4.36.0, not {version!r}")
     ami = get("amiId")
+    email = get("alertEmail")
+    if email is not None and not EMAIL.match(str(email)):
+        raise SettingsError(f"alertEmail must be an email address, not {email!r}")
     return Settings(
         instance_type=instance_type,
         volume_throughput=_int("volumeThroughput", value("volumeThroughput"), 125, 1000, "MB/s"),
         data_volume_gb=_int("dataVolumeGb", value("dataVolumeGb"), 30, 200, "GB"),
         idle_minutes=_int("idleMinutes", value("idleMinutes"), 5, 240, "minutes"),
         lean_version=version,
+        max_running_hours=_int("maxRunningHours", value("maxRunningHours"), 1, 24, "hours"),
+        alert_email=str(email) if email else None,
         ami_id=str(ami) if ami else None,
     )

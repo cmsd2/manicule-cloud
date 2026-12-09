@@ -12,7 +12,7 @@ def settings(**context) -> Settings:
 class TestDefaults:
     def test_defaults(self):
         s = settings()
-        assert s == Settings("m7g.xlarge", 125, 30, 30, "v4.36.0")
+        assert s == Settings("m7g.xlarge", 125, 30, 30, "v4.36.0", 8, None)
 
     def test_defaults_match_the_table(self):
         assert DEFAULTS == {
@@ -21,6 +21,7 @@ class TestDefaults:
             "dataVolumeGb": 30,
             "idleMinutes": 30,
             "leanVersion": "v4.36.0",
+            "maxRunningHours": 8,
         }
 
 
@@ -75,3 +76,22 @@ class TestVersion:
     def test_rejected(self, value):
         with pytest.raises(SettingsError, match="leanVersion"):
             settings(leanVersion=value)
+
+
+class TestAlerts:
+    @pytest.mark.parametrize("value", [1, 24])
+    def test_running_hours_bounds(self, value):
+        assert settings(maxRunningHours=value).max_running_hours == value
+
+    @pytest.mark.parametrize("value", [0, 25])
+    def test_running_hours_out_of_range(self, value):
+        with pytest.raises(SettingsError, match="maxRunningHours"):
+            settings(maxRunningHours=value)
+
+    def test_email(self):
+        assert settings(alertEmail="ops@example.com").alert_email == "ops@example.com"
+
+    @pytest.mark.parametrize("value", ["ops", "ops@", "a b@example.com"])
+    def test_bad_email(self, value):
+        with pytest.raises(SettingsError, match="alertEmail"):
+            settings(alertEmail=value)

@@ -4,9 +4,14 @@ lean_status answers from the EC2 API and the server's health."""
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
+from . import telemetry
 from .instance import InstanceControl
+
+# Outcomes that mean the service let the caller down, not the Lean code
+SERVICE_FAILURES = {"not_ready", "failed", "unreachable", "starting", "error"}
 
 CHECK_TIMEOUT = 75.0
 
@@ -29,24 +34,61 @@ class LeanTools:
         self.control = control
 
     def call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        began = time.monotonic()
         self.control.record_activity()
+        sizes = {key: len(value.encode()) for key, value in arguments.items() if isinstance(value, str)}
+        try:
+            result, outcome, state = self.dispatch(name, arguments)
+        except Exception as err:
+            telemetry.emit(
+                "tool_call",
+                {"ServiceFailures": 1},
+                tool=name,
+                outcome="error",
+                error=repr(err),
+                duration_ms=round((time.monotonic() - began) * 1000),
+                input_bytes=sizes,
+            )
+            raise
+        content = result.get("structuredContent", {})
+        telemetry.emit(
+            "tool_call",
+            {"ServiceFailures": int(outcome in SERVICE_FAILURES)},
+            tool=name,
+            outcome=outcome,
+            state=state,
+            duration_ms=round((time.monotonic() - began) * 1000),
+            wait_ms=self.wait_ms,
+            input_bytes=sizes,
+            lean_ok=content.get("ok"),
+            verified=content.get("verified"),
+            reason=content.get("reason"),
+            detail=content.get("error") if result.get("isError") else None,
+        )
+        return result
+
+    def dispatch(self, name: str, arguments: dict[str, Any]) -> tuple[dict[str, Any], str, str | None]:
+        self.wait_ms: int | None = None
         if name == "lean_status":
-            return self.status(arguments.get("start", True) is not False)
+            result = self.status(arguments.get("start", True) is not False)
+            state = result["structuredContent"].get("state")
+            # A service that reports itself failed is a failure even here
+            return result, "failed" if state == "failed" else "status", state
         if name == "lean_check":
             if not isinstance(arguments.get("code"), str):
-                return error_result("code must be a string")
+                return error_result("code must be a string"), "refused", None
             body = {"code": arguments["code"], "full_mathlib": bool(arguments.get("full_mathlib"))}
             return self.run("/check", body)
         if name == "lean_verify":
             if not isinstance(arguments.get("statement"), str) or not isinstance(arguments.get("proof"), str):
-                return error_result("statement and proof must be strings")
+                return error_result("statement and proof must be strings"), "refused", None
             body = {
                 "statement": arguments["statement"],
                 "proof": arguments["proof"],
                 "full_mathlib": bool(arguments.get("full_mathlib")),
             }
             return self.run("/verify", body)
-        return error_result(f"Unknown tool: {name}")
+        return error_result(f"Unknown tool: {name}"), "refused", None
 
     def status(self, start: bool) -> dict[str, Any]:
         state = self.control.state()
@@ -60,20 +102,31 @@ class LeanTools:
         if state == "stopping":
             return text_result({"state": "stopping", "detail": "The instance is stopping; call again to start it"})
         if state == "running":
-            health = self.control.health()
-            return text_result({"state": health if health in ("installing", "ready", "failed") else "starting"})
+            body = self.control.health_body() or {}
+            health = body.get("state")
+            if health == "failed":
+                return text_result({"state": "failed", "detail": body.get("error") or "no reason given"})
+            return text_result({"state": health if health in ("installing", "ready") else "starting"})
         return text_result({"state": state})
 
-    def run(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+    def run(self, path: str, body: dict[str, Any]) -> tuple[dict[str, Any], str, str | None]:
+        waited = time.monotonic()
         readiness = self.control.ensure_ready()
+        self.wait_ms = round((time.monotonic() - waited) * 1000)
         if readiness.state != "ready":
-            return error_result(readiness.detail, state=readiness.state)
+            outcome = {"timeout": "not_ready"}.get(readiness.state, readiness.state)
+            return error_result(readiness.detail, state=readiness.state), outcome, readiness.state
         reply = self.control.forward("POST", path, body, timeout=CHECK_TIMEOUT)
         status = reply.get("status")
         if status == 200:
-            return text_result(reply["body"])
+            return text_result(reply["body"]), "answered", "ready"
         if status == 503:
-            return error_result("The Lean service is starting; try again shortly", state="starting")
+            return (
+                error_result("The Lean service is starting; try again shortly", state="starting"),
+                "starting",
+                "starting",
+            )
         if status == 400:
-            return error_result(reply.get("body", {}).get("error", "The request was refused"))
-        return error_result(f"Couldn't reach the Lean service: {reply.get('error') or reply.get('body')}")
+            return error_result(reply.get("body", {}).get("error", "The request was refused")), "refused", "ready"
+        message = f"Couldn't reach the Lean service: {reply.get('error') or reply.get('body')}"
+        return error_result(message), "unreachable", None

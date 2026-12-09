@@ -10,12 +10,18 @@ the code it checks from reaching anything else.
 On its first boot the instance SHALL install the pinned Lean toolchain,
 Mathlib with its pre-built files and the Lean REPL from their public sources,
 and SHALL build from them the compressed archive of the files the default
-imports need. It SHALL report that it is installing until this has finished,
-and SHALL need no container image or registry.
+imports need. Before marking the installation done it SHALL import the
+default imports from an unpacked copy of the archive alone, and SHALL treat a
+failed import as a failed installation. It SHALL report that it is installing
+until this has finished, and SHALL need no container image or registry.
 
 #### Scenario: First deployment
 - **WHEN** the stack is first deployed
 - **THEN** the instance installs Lean, Mathlib and the REPL, builds the archive, and then serves checks, without further action by the deployer
+
+#### Scenario: Incomplete archive
+- **WHEN** the archive lacks a file the default imports need
+- **THEN** the installation fails with an error in the instance's logs, and the version is not marked installed
 
 ### Requirement: Fast cold start
 At every boot after the first, the instance SHALL unpack the default imports'

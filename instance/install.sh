@@ -79,5 +79,18 @@ rm -rf /root/.cache "$L"/project/.lake/packages/*/.git "$L"/project/.lake/packag
 find "$L/project/.lake" "$T" -type f \
   \( -name '*.c' -o -name '*.a' -o -name '*.ilean' -o -name '*.hash' -o -name '*.trace' \) -delete
 chmod -R a+rX "$L"
+
+echo "Checking the archive imports on its own"
+CHECK=/mnt/lean-selftest
+mkdir -p "$CHECK"
+mount -t tmpfs -o size=75%,mode=0755 tmpfs "$CHECK"
+MANICULE_FAST="$CHECK" NO_MOUNT=1 bash "$HERE/unpack.sh"
+status=0
+runuser -u lean -- env -i PATH=/usr/bin:/bin python3 "$HERE/selftest.py" "$CHECK" || status=$?
+umount "$CHECK"
+if [ "$status" -ne 0 ]; then
+  echo "ERROR the archive failed its check; not marking $VERSION installed"
+  exit 1
+fi
 echo "$VERSION" > "$L/.installed-version"
 echo "Installed $VERSION: $(du -sh "$L" | cut -f1) on the data volume, archive $(du -sh "$L/archive" | cut -f1)"

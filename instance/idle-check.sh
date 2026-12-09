@@ -9,6 +9,7 @@ IDLE_MINUTES=$(python3 -c 'import json; print(json.load(open("/etc/manicule/conf
 ACTIVITY=/var/lib/manicule/activity
 [ -e "$ACTIVITY" ] || touch "$ACTIVITY"
 age=$(( $(date +%s) - $(stat -c %Y "$ACTIVITY") ))
+echo "Idle for ${age} s of ${IDLE_MINUTES} min"
 if [ "$age" -ge $(( IDLE_MINUTES * 60 )) ]; then
   echo "Idle for ${age} s (limit ${IDLE_MINUTES} min): stopping"
   systemctl poweroff

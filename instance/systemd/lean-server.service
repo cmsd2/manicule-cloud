@@ -10,6 +10,8 @@ Group=lean
 WorkingDirectory=/opt/manicule
 Environment=PYTHONPATH=/opt/manicule
 ExecStart=/usr/bin/python3 -m lean_server
+StandardOutput=append:/var/log/manicule/server.log
+StandardError=inherit
 Restart=always
 RestartSec=2
 # The REPLs run in this unit's cgroup: cap them below the instance's memory

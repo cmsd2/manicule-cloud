@@ -5,11 +5,18 @@
 # version isn't the installed one; then (re)starts the server.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# Everything this script and the installer print goes to boot.log, which the
+# CloudWatch agent ships; ERROR lines raise an alarm
+mkdir -p /var/log/manicule
+exec > >(tee -a /var/log/manicule/boot.log) 2>&1
+echo "Boot $(date -Is), code $(cat "$HERE/.asset" 2> /dev/null)"
+trap 'echo "ERROR boot.sh failed at line $LINENO (exit $?)"' ERR
 # shellcheck disable=SC1091
 . /etc/manicule/bootstrap.env
 cfg() { python3 -c "import json; print(json.load(open('/etc/manicule/config.json'))['$1'])"; }
 VERSION=$(cfg version)
 ACTIVITY_PARAM=$(cfg activity_param)
+LOG_GROUP=$(cfg log_group)
 
 id lean > /dev/null 2>&1 || useradd --system --home-dir /var/lib/lean --create-home --shell /sbin/nologin lean
 mkdir -p /var/lib/manicule
@@ -19,9 +26,13 @@ chmod 644 /etc/manicule/config.json
 
 bash "$HERE/mount-data.sh" "$DATA_VOLUME_ID"
 
-if ! command -v zstd > /dev/null || ! command -v iptables > /dev/null || ! command -v git > /dev/null; then
-  dnf install -y zstd iptables-nft git tar gzip
+if ! command -v zstd > /dev/null || ! command -v iptables > /dev/null || ! command -v git > /dev/null \
+  || [ ! -x /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl ]; then
+  dnf install -y zstd iptables-nft git tar gzip amazon-cloudwatch-agent
 fi
+sed "s|__LOG_GROUP__|$LOG_GROUP|" "$HERE/cloudwatch-agent.json" > /etc/manicule/cloudwatch-agent.json
+/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s \
+  -c file:/etc/manicule/cloudwatch-agent.json
 
 install -m 644 "$HERE"/systemd/* /etc/systemd/system/
 systemctl daemon-reload
@@ -43,7 +54,10 @@ if [ "$(cat /opt/lean/.installed-version 2> /dev/null)" != "$VERSION" ]; then
   bash "$HERE/install.sh" "$VERSION" || status=$?
   kill "$heartbeat" || true
   rm -f /run/manicule-installing
-  [ "$status" -eq 0 ] || exit "$status"
+  if [ "$status" -ne 0 ]; then
+    echo "ERROR installing Lean and Mathlib $VERSION failed (exit $status)"
+    exit "$status"
+  fi
   systemctl restart lean-unpack.service
   touch /var/lib/manicule/activity
   systemctl restart lean-server.service

@@ -44,12 +44,17 @@ class InstanceControl:
             return {"status": 0, "error": str(result)}
         return result
 
-    def health(self) -> str | None:
-        """The Lean server's state, or None if it doesn't answer yet."""
+    def health_body(self) -> dict[str, Any] | None:
+        """The Lean server's /health answer (state, version, error), or None
+        if it doesn't answer yet."""
         reply = self.forward("GET", "/health", timeout=3.0)
         if reply.get("status") == 200 and isinstance(reply.get("body"), dict):
-            return reply["body"].get("state")
+            return reply["body"]
         return None
+
+    def health(self) -> str | None:
+        body = self.health_body()
+        return body.get("state") if body else None
 
     def record_activity(self) -> None:
         """Tell the reaper the service is in use, at most once a minute."""
@@ -70,7 +75,8 @@ class InstanceControl:
                 self.start()
                 started = True
             elif state == "running":
-                health = self.health()
+                body = self.health_body() or {}
+                health = body.get("state")
                 if health == "ready":
                     return Readiness("ready")
                 if health == "installing":
@@ -80,7 +86,8 @@ class InstanceControl:
                         "first deployment or a version change. Try again later.",
                     )
                 if health == "failed":
-                    return Readiness("failed", "The Lean service failed to start. Check the instance's logs.")
+                    reason = body.get("error") or "no reason given"
+                    return Readiness("failed", f"The Lean service failed to start: {reason}")
             elif state in ("shutting-down", "terminated"):
                 return Readiness("failed", f"The instance is {state}.")
             if self.clock() >= deadline:

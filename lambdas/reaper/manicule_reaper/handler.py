@@ -11,6 +11,8 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from . import telemetry
+
 GRACE_MINUTES = 10
 
 
@@ -34,8 +36,15 @@ def run(
     action = decide(state, last, launched, clock(), idle_minutes)
     if action == "stop":
         ec2.stop_instances(InstanceIds=[instance_id])
-    result = {"state": state, "action": action, "idle_s": round(clock() - max(last, launched))}
-    print(result)
+    now = clock()
+    running_hours = (now - launched) / 3600 if state == "running" else 0.0
+    result = {"state": state, "action": action, "idle_s": round(now - max(last, launched))}
+    telemetry.emit(
+        "reaper_run",
+        {"ReaperStops": int(action == "stop"), "RunningHours": round(running_hours, 3)},
+        units={"RunningHours": "None"},
+        **result,
+    )
     return result
 
 

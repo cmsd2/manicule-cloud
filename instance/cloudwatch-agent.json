@@ -1,0 +1,16 @@
+{
+  "agent": { "run_as_user": "root" },
+  "logs": {
+    "force_flush_interval": 5,
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          { "file_path": "/var/log/manicule/boot.log", "log_group_name": "__LOG_GROUP__", "log_stream_name": "{instance_id}/boot" },
+          { "file_path": "/var/log/manicule/server.log", "log_group_name": "__LOG_GROUP__", "log_stream_name": "{instance_id}/server" },
+          { "file_path": "/var/log/manicule/unpack.log", "log_group_name": "__LOG_GROUP__", "log_stream_name": "{instance_id}/unpack" },
+          { "file_path": "/var/log/manicule/idle.log", "log_group_name": "__LOG_GROUP__", "log_stream_name": "{instance_id}/idle" }
+        ]
+      }
+    }
+  }
+}

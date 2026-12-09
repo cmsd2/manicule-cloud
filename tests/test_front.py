@@ -56,7 +56,10 @@ class FakeAws:
         self.forwarded.append(event)
         if event["path"] == "/health":
             state = self.health_states.pop(0) if len(self.health_states) > 1 else self.health_states[0]
-            result = {"status": 200, "body": {"state": state}}
+            body = {"state": state}
+            if state == "failed":
+                body["error"] = "The imports aren't loaded"
+            result = {"status": 200, "body": body}
         else:
             result = self.check_reply
         return {"Payload": io.BytesIO(json.dumps(result).encode())}
@@ -235,3 +238,17 @@ class TestHandler:
             self.event([{"jsonrpc": "2.0", "id": 1, "method": "ping"}]), tool_runner=make_tools(FakeAws())
         )
         assert json.loads(response["body"])["error"]["code"] == -32600
+
+
+class TestFailureReason:
+    def test_status_carries_the_reason(self):
+        aws = FakeAws("running", health=["failed"])
+        result = call(make_tools(aws), {"method": "tools/call", "params": {"name": "lean_status"}})["result"]
+        assert result["structuredContent"] == {"state": "failed", "detail": "The imports aren't loaded"}
+
+    def test_check_error_carries_the_reason(self):
+        aws = FakeAws("running", health=["failed"])
+        result = call(
+            make_tools(aws), {"method": "tools/call", "params": {"name": "lean_check", "arguments": {"code": "x"}}}
+        )["result"]
+        assert result["isError"] and "The imports aren't loaded" in result["structuredContent"]["error"]

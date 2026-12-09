@@ -107,7 +107,15 @@ class TestStopping:
 class TestOutputs:
     def test_outputs(self, default):
         outputs = default.find_outputs("*")
-        assert {"EndpointUrl", "InvokePolicyArn", "InstanceId", "DataVolumeId"} <= set(outputs)
+        assert {
+            "EndpointUrl",
+            "InvokePolicyArn",
+            "InstanceId",
+            "DataVolumeId",
+            "InstanceLogGroup",
+            "FrontLogGroup",
+            "ReaperLogGroup",
+        } <= set(outputs)
 
     def test_invoke_policy(self, default):
         default.has_resource_properties(

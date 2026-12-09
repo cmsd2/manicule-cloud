@@ -46,15 +46,16 @@ uv sync
 ```
 
 ```bash
-AWS_PROFILE=my-profile AWS_REGION=eu-west-1 cdk deploy
+AWS_PROFILE=my-profile AWS_REGION=eu-west-1 cdk deploy --all
 ```
 
-The outputs give the endpoint's URL (`EndpointUrl`) and the ARN of a policy
+This deploys two stacks: `ManiculeCloudLeanStack`, the service, and
+`ManiculeCloudAlertingStack`, its alarms. The outputs give the endpoint's URL (`EndpointUrl`) and the ARN of a policy
 that may call it (`InvokePolicyArn`). Attach the policy to the users or roles
 that will call the service.
 
 On first deployment the instance installs Lean, Mathlib and the Lean REPL
-from their public sources, which takes 20 to 40 minutes. `lean_status`
+from their public sources, which takes about 15 minutes. `lean_status`
 reports `installing` until it has finished.
 
 ### Settings
@@ -68,11 +69,13 @@ Pass settings with `-c name=value` (defaults are in `cdk.json`):
 | `dataVolumeGb` | 30 | 30 to 200 |
 | `idleMinutes` | 30 | 5 to 240 |
 | `leanVersion` | `v4.36.0` | a Mathlib release tag |
+| `maxRunningHours` | 8 | 1 to 24: alert when the instance has run this long |
+| `alertEmail` | none | an address to subscribe to the alert topic |
 
 For example, a faster disk:
 
 ```bash
-AWS_PROFILE=my-profile AWS_REGION=eu-west-1 cdk deploy -c volumeThroughput=250
+AWS_PROFILE=my-profile AWS_REGION=eu-west-1 cdk deploy --all -c volumeThroughput=250
 ```
 
 The instance type and the disk's throughput and size change in place. A new
@@ -81,7 +84,7 @@ The instance type and the disk's throughput and size change in place. A new
 ### Removing it
 
 ```bash
-AWS_PROFILE=my-profile AWS_REGION=eu-west-1 cdk destroy
+AWS_PROFILE=my-profile AWS_REGION=eu-west-1 cdk destroy --all
 ```
 
 This deletes everything the stack created, including the instance's disk.
@@ -101,11 +104,81 @@ The profile's credentials need the stack's invoke policy.
 
 - **Idle:** the instance's disks: about $2.40 a month for the 30 GB data
   volume and $1.30 for the 16 GB root volume in eu-west-1, plus $0.044 per
-  MB/s a month for throughput above 125 MB/s. The Lambdas, logs, the
-  installation files in S3 and the SSM parameters cost cents.
+  MB/s a month for throughput above 125 MB/s. Monitoring (8 alarms and 4
+  custom metrics) is about $2 a month. The Lambdas, logs, the installation
+  files in S3 and the SSM parameters cost cents.
 - **Running:** the instance's hourly price while it runs, such as about
   $0.18 an hour for an `m7g.xlarge` in eu-west-1, plus its public IPv4
   address at $0.005 an hour. It stops after `idleMinutes` with no requests.
+
+## Runbook
+
+The service doesn't diagnose or repair itself. Alarms tell you something is
+wrong; the logs and the instance's shell tell you what.
+
+### Where to look
+
+The Lean stack's outputs name everything below:
+
+```bash
+aws cloudformation describe-stacks --stack-name ManiculeCloudLeanStack --query 'Stacks[0].Outputs' --output table
+```
+
+- **The front** (`FrontLogGroup`): one JSON line per tool call, with `tool`,
+  `outcome`, `state`, `duration_ms`, `wait_ms` (time spent starting the
+  service) and `detail` for failures. No Lean code is logged.
+
+  ```bash
+  aws logs tail <FrontLogGroup> --since 1h --filter-pattern '"tool_call"'
+  ```
+
+- **The instance** (`InstanceLogGroup`): a stream per file and instance:
+  `<instance>/boot` (each boot, including installation), `<instance>/server`
+  (the Lean server), `<instance>/unpack` and `<instance>/idle`. Errors start
+  with `ERROR`.
+
+  ```bash
+  aws logs tail <InstanceLogGroup> --since 1h --filter-pattern ERROR
+  ```
+
+- **The reaper** (`ReaperLogGroup`): one line per run, with the instance's
+  state, `action` and how long it has been idle.
+
+### The instance's shell
+
+Session Manager reaches the instance without opening a port (install the
+[Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)
+for the AWS CLI first):
+
+```bash
+aws ssm start-session --target <InstanceId>
+```
+
+Then, on the instance:
+
+- `curl -s localhost:8080/health` reports the server's state;
+- `sudo systemctl restart lean-server` restarts the server and its REPLs;
+- `sudo journalctl -u manicule-boot -b` shows this boot's setup;
+- `sudo rm /opt/lean/.installed-version && sudo reboot` forces a fresh
+  installation (about 15 minutes).
+
+To stop the instance at once:
+
+```bash
+aws ec2 stop-instances --instance-ids <InstanceId>
+```
+
+### Alarms
+
+| Alarm | Means | Look first at |
+|---|---|---|
+| `ServiceFailures` | Tool calls failed because of the service: not ready within 90 s, unreachable, or failed | The front's lines (`outcome`, `state`, `detail`), then the instance's `server` and `boot` streams |
+| `FrontErrors` | The endpoint's Lambda crashed | The front's log group |
+| `InstanceErrors` | The instance logged an error: a failed installation, unpack or REPL start | `ERROR` lines in the instance's log group |
+| `ReaperStops` | The reaper stopped an idle instance, so the instance's own idle stop didn't work | The instance's `idle` stream; `systemctl status lean-idle.timer` |
+| `ReaperErrors`, `ReaperNotRunning` | The reaper failed or hasn't run for 15 minutes, so a forgotten instance may keep running | The reaper's log group and its EventBridge rule |
+| `RunningTooLong` | The instance has run longer than `maxRunningHours` | The front's lines: is it in use? If not, stop it |
+| `InstanceStatusCheck` | EC2 status checks failed | The instance's console output and `boot` stream |
 
 ## Development
 
