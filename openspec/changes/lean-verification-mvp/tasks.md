@@ -37,7 +37,7 @@
 - [x] 6.3 Through the bridge, run the lean-checking spec's scenarios (`lean_check` true, false and with `sorry`; `lean_verify` correct, `sorry`, `native_decide`, a smuggled declaration, a different statement; an import line; independence of checks; a timeout) and the isolation scenarios (network, metadata service, environment); verify each result matches its scenario
 - [x] 6.4 Stop the instance and measure three cold `lean_check` calls through the bridge; verify each completes within 30 s of the call
 - [x] 6.5 Verify stopping: with the idle period set to 5 minutes, the instance stops itself; with the idle timer disabled through Session Manager, the reaper stops it within 15 minutes of the idle period ending; restore the settings afterwards
-- [ ] 6.6 Verify settings changes: redeploy with 250 MB/s and with another instance type, and check the volume and instance changed in place with the installation kept; then return to the defaults
+- [x] 6.6 Verify settings changes: redeploy with 250 MB/s and with another instance type, and check the volume and instance changed in place with the installation kept; then return to the defaults (2026-12-09: m7g.2xlarge and 250 MB/s applied in place in 73 s, the installation kept; back to m7g.xlarge at once, and to 125 MB/s at 22:30 UTC, after the 6-hour limit on volume changes)
 - [x] 6.7 Verify an unsigned request to the Function URL gets HTTP 403, and list the deployment's security groups to confirm no inbound rule from the internet
 
 ## 7. Observability
