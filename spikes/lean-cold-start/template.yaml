@@ -1,0 +1,98 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Manicule cloud Lean cold-start spike: the same Lean and Mathlib image at
+  three memory sizes, starting Lean on the first invocation, and once with
+  SnapStart, starting Lean during init so the snapshot holds it.
+
+Parameters:
+  ImageUri:
+    Type: String
+    Description: The image, by digest, in the spike's ECR repository
+
+Resources:
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      # Logs only
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+
+  Lazy4096:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-lazy-4096"
+      PackageType: Image
+      Code: { ImageUri: !Ref ImageUri }
+      Architectures: [arm64]
+      MemorySize: 4096
+      Timeout: 900
+      Role: !GetAtt Role.Arn
+      Environment: { Variables: { EAGER: "0" } }
+      Tags: [{ Key: project, Value: manicule-cloud }]
+  Lazy4096Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-lazy-4096"
+      RetentionInDays: 7
+
+  Lazy8192:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-lazy-8192"
+      PackageType: Image
+      Code: { ImageUri: !Ref ImageUri }
+      Architectures: [arm64]
+      MemorySize: 8192
+      Timeout: 900
+      Role: !GetAtt Role.Arn
+      Environment: { Variables: { EAGER: "0" } }
+      Tags: [{ Key: project, Value: manicule-cloud }]
+  Lazy8192Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-lazy-8192"
+      RetentionInDays: 7
+
+  Lazy10240:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-lazy-10240"
+      PackageType: Image
+      Code: { ImageUri: !Ref ImageUri }
+      Architectures: [arm64]
+      MemorySize: 10240
+      Timeout: 900
+      Role: !GetAtt Role.Arn
+      Environment: { Variables: { EAGER: "0" } }
+      Tags: [{ Key: project, Value: manicule-cloud }]
+  Lazy10240Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-lazy-10240"
+      RetentionInDays: 7
+
+  # Versions are published by measure.py, which times snapshot creation
+  Snap8192:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-snap-8192"
+      PackageType: Image
+      Code: { ImageUri: !Ref ImageUri }
+      Architectures: [arm64]
+      MemorySize: 8192
+      Timeout: 900
+      Role: !GetAtt Role.Arn
+      Environment: { Variables: { EAGER: "1" } }
+      SnapStart: { ApplyOn: PublishedVersions }
+      Tags: [{ Key: project, Value: manicule-cloud }]
+  Snap8192Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-snap-8192"
+      RetentionInDays: 7

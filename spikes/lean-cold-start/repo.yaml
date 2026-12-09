@@ -1,0 +1,17 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Manicule cloud Lean cold-start spike, image repository
+
+Resources:
+  Repository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: manicule-lean-spike
+      # Deleting the stack deletes the images too
+      EmptyOnDelete: true
+      Tags:
+        - { Key: project, Value: manicule-cloud }
+        - { Key: purpose, Value: lean-cold-start-spike }
+
+Outputs:
+  RepositoryUri:
+    Value: !GetAtt Repository.RepositoryUri

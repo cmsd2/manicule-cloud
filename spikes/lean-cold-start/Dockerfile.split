@@ -1,0 +1,30 @@
+# The split variant of the spike's image: the same files, except that every
+# .olean.private file (5 GB, of which importing Mathlib as a module reads
+# under 1 GB) is a symlink into /mnt/lean, where the function mounts an S3
+# Files file system holding them.  Build the main image first.
+#
+#   docker build --platform linux/arm64 --provenance=false -f Dockerfile.split \
+#     --target moved -t manicule-lean-spike:moved .      # the private files, for upload
+#   docker build --platform linux/arm64 --provenance=false -f Dockerfile.split \
+#     -t manicule-lean-spike:split .                     # the image
+
+FROM manicule-lean-spike:local AS moved
+RUN /var/lang/bin/python3 - <<'PY'
+import os
+moved = 0
+for top in ("/opt/lean", "/opt/elan"):
+    for root, _, files in os.walk(top):
+        for name in files:
+            if name.endswith(".olean.private"):
+                path = os.path.join(root, name)
+                os.makedirs("/private" + root, exist_ok=True)
+                os.rename(path, "/private" + path)
+                os.symlink("/mnt/lean" + path, path)
+                moved += 1
+print("moved", moved, "files")
+PY
+
+FROM public.ecr.aws/lambda/python:3.13-arm64
+COPY --from=moved /opt /opt
+COPY app.py ${LAMBDA_TASK_ROOT}/
+CMD ["app.handler"]

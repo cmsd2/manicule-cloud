@@ -1,0 +1,13 @@
+# The Lean environment the spike's image carries: Mathlib, and the REPL
+# that the Lambda handler drives.  Both pinned to the same toolchain.
+name = "spike"
+
+[[require]]
+name = "mathlib"
+git = "https://github.com/leanprover-community/mathlib4"
+rev = "v4.36.0"
+
+[[require]]
+name = "REPL"
+git = "https://github.com/leanprover-community/repl"
+rev = "v4.36.0"

@@ -1,0 +1,49 @@
+schema: spec-driven
+
+context: |
+  manicule-cloud is the cloud side of Manicule, an iPad, iPhone and Mac notes app
+  (Swift, Apple frameworks only, no third-party packages) whose assistant calls AI
+  providers straight from the device with the user's own keys. It gives that
+  assistant two MCP servers: Maxima through aximar-mcp (cmsd2/aximar) for
+  computing and checking results, and Lean 4 with Mathlib for proofs.
+
+  Requirements that shape every change:
+  - Self-hosted: anyone deploys it into their own cloud account from one template.
+  - Scale to zero: no meaningful standing charges; anything that costs money while
+    idle is opt-in and its monthly cost is stated.
+  - Secure: Lean and Maxima run untrusted code (Lean's #eval, Maxima's Lisp
+    escapes), so each runs sandboxed, with no credentials, no network and
+    resource limits.
+  - Seamless on the device: nothing heavy runs on the iPad; cold starts are hidden
+    or short.
+
+  AWS (Lambda container images, eu-west-1 for development) is the first target;
+  the images stay plain HTTP MCP servers so other hosts can run them.
+
+  spikes/ holds experiments whose results decide designs; each has a README with
+  its method and results.
+
+  Conventions: plain prose in docs, specs, comments and commit messages: active
+  voice, no em dashes, no filler.
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always include a "Non-goals" section
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing

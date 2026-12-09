@@ -1,0 +1,183 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Manicule cloud Lean cold-start spike, EC2 variant: one Graviton instance
+  with Lean and Mathlib on its own gp3 disk, started and stopped on demand.
+  It accepts no inbound connections: at each boot it measures itself and
+  writes the results to a private bucket.
+
+Parameters:
+  ImageUri:
+    Type: String
+    Description: The spike's image, whose Lean files the instance copies on first boot
+  InstanceType:
+    Type: String
+    Default: m7g.large
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
+
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.43.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: manicule-lean-spike-ec2 }]
+  Gateway:
+    Type: AWS::EC2::InternetGateway
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: { VpcId: !Ref Vpc, InternetGatewayId: !Ref Gateway }
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.43.1.0/24
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      MapPublicIpOnLaunch: true
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties: { VpcId: !Ref Vpc }
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties:
+      RouteTableId: !Ref RouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref Gateway
+  SubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref Subnet, RouteTableId: !Ref RouteTable }
+
+  # No inbound rules: nothing can connect to the instance
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Lean spike instance, outbound only
+      VpcId: !Ref Vpc
+
+  ResultsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules: [{ Id: expire, Status: Enabled, ExpirationInDays: 14 }]
+      Tags: [{ Key: project, Value: manicule-cloud }]
+
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      # Pulling the image on first boot, Session Manager for debugging
+      # (IAM-authenticated, no inbound port), and writing results
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: results
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "${ResultsBucket.Arn}/results/*"
+              # Reading the bucket: files for later experiments
+              # (ec2/install-archive.sh) and earlier results
+              - Effect: Allow
+                Action: s3:List*
+                Resource: !GetAtt ResultsBucket.Arn
+              - Effect: Allow
+                Action: s3:Get*
+                Resource: !Sub "${ResultsBucket.Arn}/*"
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: { Roles: [!Ref Role] }
+
+  Instance:
+    Type: AWS::EC2::Instance
+    DependsOn: DefaultRoute
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: !Ref InstanceType
+      SubnetId: !Ref Subnet
+      SecurityGroupIds: [!Ref SecurityGroup]
+      IamInstanceProfile: !Ref InstanceProfile
+      InstanceInitiatedShutdownBehavior: stop
+      # Tags in instance metadata: how boot_measure.py learns its variant
+      MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 1, InstanceMetadataTags: enabled }
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeType: gp3, VolumeSize: 30, DeleteOnTermination: true, Encrypted: true }
+      Tags:
+        - { Key: Name, Value: manicule-lean-spike-ec2 }
+        - { Key: project, Value: manicule-cloud }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          # First boot only: copy Lean, Mathlib and the handler out of the
+          # spike's image onto this disk, then serve them on loopback port
+          # 8080, and measure each later boot (boot_measure.py).
+          set -euxo pipefail
+          dnf install -y docker
+          systemctl start docker
+          aws ecr get-login-password --region ${AWS::Region} \
+            | docker login --username AWS --password-stdin "$(echo ${ImageUri} | cut -d/ -f1)"
+          docker pull ${ImageUri}
+          cid=$(docker create ${ImageUri})
+          docker cp "$cid:/opt/lean" /opt/lean
+          docker cp "$cid:/opt/elan" /opt/elan
+          mkdir -p /opt/spike
+          docker cp "$cid:/var/task/app.py" /opt/spike/app.py
+          docker cp "$cid:/var/task/server.py" /opt/spike/server.py
+          docker cp "$cid:/var/task/boot_measure.py" /opt/spike/boot_measure.py
+          echo ${ResultsBucket} > /opt/spike/bucket
+          docker rm "$cid"
+          docker rmi ${ImageUri}
+          docker system prune -af
+          systemctl disable --now docker docker.socket
+          useradd --system --no-create-home lean
+          cat > /etc/systemd/system/lean-check.service <<'UNIT'
+          [Unit]
+          Description=Lean check server (spike)
+          After=network-online.target
+          Wants=network-online.target
+          [Service]
+          User=lean
+          ExecStart=/usr/bin/python3 /opt/spike/server.py
+          Restart=always
+          [Install]
+          WantedBy=multi-user.target
+          UNIT
+          cat > /etc/systemd/system/lean-boot-measure.service <<'UNIT'
+          [Unit]
+          Description=Measure this boot (spike)
+          After=lean-check.service network-online.target
+          Wants=network-online.target
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/bin/python3 /opt/spike/boot_measure.py
+          [Install]
+          WantedBy=multi-user.target
+          UNIT
+          systemctl daemon-reload
+          systemctl enable --now lean-check
+          systemctl enable lean-boot-measure
+
+Outputs:
+  InstanceId:
+    Value: !Ref Instance
+  ResultsBucket:
+    Value: !Ref ResultsBucket
