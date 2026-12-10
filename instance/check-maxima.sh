@@ -16,8 +16,10 @@ probe() {
   esac
 }
 
-script='print("PROBE", "arithmetic", is(1 + 1 = 2))$'
-expected=1
+# jacobian autoloads linearalgebra, whose Lisp must already be compiled:
+# the object directory is read-only, as for the service
+script='print("PROBE", "arithmetic", is(1 + 1 = 2))$ print("PROBE", "linearalgebra", is(jacobian([x*y], [x, y]) = matrix([y, x])))$'
+expected=2
 for p in "$@"; do
   [ "$p" = maxima-core-docs ] && continue
   script="$script print(\"PROBE\", \"load-$p\", is(errcatch(load(\"$p\")) # []))\$"
@@ -29,7 +31,7 @@ for p in "$@"; do
 done
 
 out=$(runuser -u maxima -- env -i PATH="$B/bin:$B/gnuplot/bin:/usr/bin:/bin" HOME=/tmp \
-  MAXIMA_USERDIR="$B/userdir" SBCL_HOME="$B/sbcl/lib/sbcl" \
+  MAXIMA_USERDIR="$B/userdir" SBCL_HOME="$B/sbcl/lib/sbcl" MAXIMA_OBJDIR="$B/objdir" \
   timeout 120 "$B/bin/maxima-core" --very-quiet --batch-string="$script" 2>&1) || true
 passed=$(echo "$out" | grep -cE '^PROBE .* true[[:space:]]*$' || true)
 echo "$out" | grep '^PROBE' || true

@@ -12,6 +12,9 @@ WorkingDirectory=/tmp
 Environment=PATH=/opt/lean/maxima/current/bin:/opt/lean/maxima/current/gnuplot/bin:/usr/bin:/bin
 Environment=HOME=/tmp
 Environment=MAXIMA_USERDIR=/opt/lean/maxima/current/userdir
+# Share packages' Lisp, compiled at install (install-maxima.sh); read-only,
+# so sessions never compile
+Environment=MAXIMA_OBJDIR=/opt/lean/maxima/current/objdir
 Environment=SBCL_HOME=/opt/lean/maxima/current/sbcl/lib/sbcl
 Environment=AXIMAR_MAXIMA_PATH=/opt/lean/maxima/current/bin/maxima-core
 Environment=AXIMAR_EVAL_TIMEOUT=60

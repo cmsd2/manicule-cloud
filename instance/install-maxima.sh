@@ -19,13 +19,13 @@ GNUPLOT=6.0.3
 GNUPLOT_SHA=ec52e3af8c4083d4538152b3f13db47f6d29929a3f6ecec5365c834e77f251ab
 MXPM=v0.9.2
 MXPM_SHA=bd13506234bb24c81056e1b631718ec7a172264da2b2a052d2eb49dde7d48866
-# Built from source at a pinned commit: master after cmsd2/aximar#152, for
+# Built from source at a pinned commit: master after cmsd2/aximar#153, for
 # --stateless and evaluate_cells, until a tools release has them (and Linux
 # binaries for glibc 2.34; the earlier ones need 2.39)
-AXIMAR_COMMIT=33a5f09b7edcb9ce553ec9c22c597595e4e10da8
+AXIMAR_COMMIT=73753b2da235295274b97cebf603e3c882b58be9
 RUST=1.100.1
 # Bump when this script's layout changes, to rebuild existing installations
-FORMAT=1
+FORMAT=2
 
 maxima_sha() {
   case "$1" in
@@ -199,6 +199,26 @@ save_core() {
   grep -q "$B/images" "$B/bin/maxima-core"
 }
 
+precompile() {
+  # Share packages with Lisp sources compile them on first load, into
+  # MAXIMA_OBJDIR.  Compile them all now, one at a time, so the service
+  # (whose object directory is this read-only one) never compiles: no
+  # first-use delay (lapack took 33 s) and no two sessions writing one file.
+  local share d n failed=()
+  share=$(ls -d "$B"/maxima/share/maxima/*/share)
+  mkdir -p "$B/objdir"
+  for d in "$share"/*/ "$share"/*/*/; do
+    n=$(basename "$d")
+    ls "$d"*.lisp > /dev/null 2>&1 || continue
+    [ -e "$d$n.mac" ] || [ -e "$d$n.lisp" ] || continue
+    env -i PATH="$B/bin:$B/gnuplot/bin:/usr/bin:/bin" HOME="$B/home" MAXIMA_USERDIR="$B/userdir" \
+      SBCL_HOME="$B/sbcl/lib/sbcl" MAXIMA_OBJDIR="$B/objdir" timeout 300 "$B/bin/maxima-core" --very-quiet \
+      --batch-string="if errcatch(load(\"$n\")) = [] then print(\"PRELOAD-FAILED\")\$" > "$B/src/precompile-$n.log" 2>&1 || true
+    grep -q '^PRELOAD-FAILED' "$B/src/precompile-$n.log" && failed+=("$n")
+  done
+  log "Compiled the share packages: $(find "$B/objdir" -name '*.fasl' | wc -l) files; not loadable by name: ${failed[*]:-none}"
+}
+
 check() {
   chmod -R a+rX "$B"
   bash "$HERE/check-maxima.sh" "$B" "${PKGS[@]}"
@@ -220,6 +240,7 @@ step gnuplot build_gnuplot
 step tools tools
 step install-packages install_packages
 step core save_core
+step precompile precompile
 step check check
 step switch switch
 log "Installed Maxima $VERSION with $PACKAGES: $(du -sh "$B" | cut -f1)"

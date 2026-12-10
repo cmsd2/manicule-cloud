@@ -269,6 +269,38 @@ def _(c):
     ) == "4", f"{took:.0f}s: {str(r.get('error'))[:80]}; next {after.get('text')}"
 
 
+@scenario("maxima-share-lisp")
+def _(c):
+    # Share packages with Lisp sources (linearalgebra, through jacobian's
+    # autoload, and lapack) load from the code compiled at install
+    reply, took = maxima(
+        c,
+        "jacobian([r*sin(theta)*cos(phi), r*sin(theta)*sin(phi), r*cos(theta)], [r, theta, phi])$",
+        "trigsimp(determinant(%));",
+        ids=["jac", "det"],
+    )
+    r = result(reply)
+    lapack, lapack_took = maxima(c, 'load("lapack")$', "dgeev(matrix([1, 2], [3, 4]));", ids=["lp1", "lp2"])
+    ok = r.get("ok") and "r^2" in r.get("text", "") and result(lapack).get("ok") and lapack_took < 10
+    return bool(ok), f"{r.get('text')!r} in {took:.2f}s; lapack in {lapack_took:.2f}s"
+
+
+@scenario("maxima-load-unquoted")
+def _(c):
+    # aximar quotes a known package's bare name, so a binding of that name
+    # can't redirect the load (cmsd2/aximar#153)
+    plain = result(maxima(c, "load(linearalgebra)$", "rank(matrix([1, 2], [2, 4]));", ids=["lu1", "lu2"])[0])
+    bound = result(
+        maxima(c, 'linearalgebra: "/tmp/nefarious.mac"$', "load(linearalgebra)$", "rank(matrix([1, 2], [3, 4]));",
+               ids=["lb1", "lb2", "lb3"])[0]
+    )  # fmt: skip
+    ok = plain.get("text") == "1" and bound.get("text") == "2"
+    return (
+        ok,
+        f"plain {plain.get('text')!r} {plain.get('error', '')}; bound {bound.get('text')!r} {bound.get('error', '')}",
+    )
+
+
 @scenario("maxima-docs")
 def _(c):
     r = result(c.call("maxima_docs", query="integrate")[0])
@@ -287,7 +319,7 @@ def _(c):
     # aximar-mcp's safety gate refuses system() before the firewall matters
     reply, _ = maxima(c, 'system("curl -sS -m 5 https://example.com");')
     text = json.dumps(result(reply))
-    return bool(reply.get("isError")) and "blocked" in text, text[:160]
+    return bool(reply.get("isError")) and "blocked" in text.lower(), text[:160]
 
 
 @scenario("maxima-isolation-environment")
