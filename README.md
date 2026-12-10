@@ -98,10 +98,11 @@ The instance type and the disk's throughput and size change in place. A new
 
 ### Maxima
 
-After Lean's installation, the instance builds Maxima from source (SBCL,
-Maxima, gnuplot and aximar-mcp, at pinned versions), installs the whitelisted
-packages with mxpm, and saves a Maxima image with them loaded: about 10
-minutes and 255 MB, once. `lean_status` reports `maxima: installing`
+After Lean's installation, the instance builds SBCL, Maxima and gnuplot from
+source and downloads the mxpm and aximar-mcp release binaries, all at pinned
+versions and checksums. It installs the whitelisted packages with mxpm, saves
+a Maxima image with them loaded, and compiles the share packages' Lisp: about
+8 minutes and 260 MB, once. `lean_status` reports `maxima: installing`
 meanwhile, and Lean works as usual. A changed `maximaPackages` or
 `maximaVersion` builds a new installation next to the old one, which keeps
 serving until the new one passes its check.

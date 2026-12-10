@@ -26,7 +26,7 @@ replaying a note's cells is practical.
 | Maxima 5.50.0 | 1.8 min | `--enable-sbcl --disable-build-docs` (no `makeinfo` on AL2023) |
 | gnuplot 6.0.3 | 21 s | No X, Qt, Cairo or Lua; the SVG terminal is built in |
 | mxpm 0.9.2 | seconds | The release binary runs |
-| aximar-mcp | 80 s | Built from source: the release binary needs glibc 2.39, AL2023 has 2.34 |
+| aximar-mcp | 80 s | Built from source: the release binary needs glibc 2.39, AL2023 has 2.34 (tools-v0.9.0's runs, and downloads in 1 s) |
 | Quicklisp | 3 s | `mxpm setup quicklisp` |
 | Packages | 68 s | numerics 56 s (Quicklisp: magicl and friends), the rest 0.4 to 5 s |
 | Core image | 18 s | Loads every package, then `save-lisp-and-die` |
@@ -64,6 +64,27 @@ permutations, dataframes.
 | aximar-mcp `plot2d` result | 15 KB (SVG) |
 | aximar-mcp `ax_draw2d` result | 20 KB (Plotly JSON) |
 | aximar-mcp `search_functions` | under 10 ms |
+
+### With aximar-mcp 0.9.0
+
+Measured on 2026-12-10, on the instance, with the tools-v0.9.0 release binary
+(aximar's task 6.1). The binary runs on AL2023's glibc 2.34 (task 5.3). The
+service runs `--http --stateless --cell-cache-size 4` with
+`AXIMAR_PRELOAD=none`, and the core holds ax-plots, fullsimp and polyfit.
+Times are one POST to `127.0.0.1:8081/mcp`, three runs each.
+
+| | Time |
+|---|---|
+| `evaluate_cells`, one cell `1+1;`, new session | 0.065 to 0.067 s |
+| `evaluate_expression` `1+1`, first call | 0.065 s |
+| Same, later calls | 0.001 s |
+| `evaluate_cells`, 20 new cells, new session | 0.069 to 0.072 s |
+| Same 20 plus one (`reused_cells` 20) | 0.001 to 0.002 s |
+
+A new session's first result takes 0.07 s, against 2.07 s for 0.8.0. Twenty
+cells cost 5 ms more than one, so replay has no fixed wait per cell (0.8.0
+waited 0.25 s per evaluation). Through the front Lambda, a new session's
+first result takes 0.37 s, most of it the two Lambda hops.
 
 Isolation, as the unprivileged user: `system("curl …")` fails to resolve,
 and a raw SBCL socket gets connection refused. The Lean user's firewall rule
