@@ -13,12 +13,12 @@
 
 ## 3. Tools (needs aximar groups 3 and 4 released)
 
-- [ ] 3.1 Add `maxima_evaluate`, `maxima_docs` and `maxima_packages` to the front with their schemas, `ensure_maxima_ready`, the reshaped results, and the `maxima` field of `lean_status`; verify with front tests against a fake aximar-mcp: state from earlier cells, the first failing cell, plots, a refused oversized plot, `installing` and `off`
-- [ ] 3.2 Hide the Maxima tools from `tools/list` when Maxima is off; verify with a front test
-- [ ] 3.3 Deploy and verify on the instance: the spec's scenarios as e2e scenarios (`maxima-state`, `maxima-no-state-between-calls`, `maxima-first-failure`, `maxima-labels`, `maxima-append`, `maxima-plot2d`, `maxima-ax-plots`, `maxima-timeout`, `maxima-docs`, `maxima-packages`), and the isolation scenarios through `system()` and `:lisp` (network, metadata service, environment, memory)
-- [ ] 3.4 Measure on the instance: a cold start's first `maxima_evaluate`, `1+1` warm, a 20-cell replay and the same 20 cells with one appended; record them in the README; verify the append costs under 0.5 s
+- [x] 3.1 Add `maxima_evaluate`, `maxima_docs` and `maxima_packages` to the front with their schemas, `ensure_maxima_ready`, the reshaped results, and the `maxima` field of `lean_status`; verify with front tests against a fake aximar-mcp: state from earlier cells, the first failing cell, plots, a refused oversized plot, `installing` and `off`
+- [x] 3.2 Hide the Maxima tools from `tools/list` when Maxima is off; verify with a front test
+- [x] 3.3 Deploy and verify on the instance: the spec's scenarios as e2e scenarios (`maxima-state`, `maxima-no-state-between-calls`, `maxima-first-failure`, `maxima-labels`, `maxima-append`, `maxima-plot2d`, `maxima-ax-plots`, `maxima-timeout`, `maxima-docs`, `maxima-packages`), and the isolation scenarios through `system()` and `:lisp` (network, metadata service, environment, memory) (all 12 maxima-* scenarios pass. Through the API: system() is blocked by aximar's safety gate, and the environment holds no credentials. Network and metadata were checked at the OS level as the maxima user in task 2.4, since aximar doesn't run :lisp lines in cells. The memory cap is MemoryMax=30% on the unit; a runaway-memory scenario isn't run.)
+- [x] 3.4 Measure on the instance: a cold start's first `maxima_evaluate`, `1+1` warm, a 20-cell replay and the same 20 cells with one appended; record them in the README; verify the append costs under 0.5 s (2026-12-10, aximar at 33a5f09: cold start 17.1 s; a one-cell call in a fresh session 1.1 s; a fresh 20-cell list 1.21 s; the same 20 plus one 0.30 s, reusing 20)
 
 ## 4. Documentation and handover
 
-- [ ] 4.1 Document the tools in `docs/api.md` (arguments, results, plots, errors, replay semantics, limits) and the settings, costs and runbook in the README
-- [ ] 4.2 Send the Manicule app session the final tool shapes
+- [x] 4.1 Document the tools in `docs/api.md` (arguments, results, plots, errors, replay semantics, limits) and the settings, costs and runbook in the README
+- [x] 4.2 Send the Manicule app session the final tool shapes

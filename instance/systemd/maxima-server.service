@@ -17,7 +17,9 @@ Environment=AXIMAR_MAXIMA_PATH=/opt/lean/maxima/current/bin/maxima-core
 Environment=AXIMAR_EVAL_TIMEOUT=60
 # Only the forwarder can reach the port (the security group); the lean and
 # maxima users can't open connections to it (firewall.sh)
-ExecStart=/opt/lean/maxima/current/bin/aximar-mcp --http --address 0.0.0.0 --port 8081 --no-auth
+# Stateless: the front keeps no MCP session; evaluate_cells keeps up to 4
+# warm sessions, so appending a cell to a note costs that cell alone
+ExecStart=/opt/lean/maxima/current/bin/aximar-mcp --http --stateless --address 0.0.0.0 --port 8081 --no-auth --cell-cache-size 4
 StandardOutput=append:/var/log/manicule/maxima-server.log
 StandardError=inherit
 Restart=always

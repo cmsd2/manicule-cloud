@@ -19,10 +19,10 @@ GNUPLOT=6.0.3
 GNUPLOT_SHA=ec52e3af8c4083d4538152b3f13db47f6d29929a3f6ecec5365c834e77f251ab
 MXPM=v0.9.2
 MXPM_SHA=bd13506234bb24c81056e1b631718ec7a172264da2b2a052d2eb49dde7d48866
-# Built from source: the release binaries need glibc 2.39, Amazon Linux
-# 2023 has 2.34 (aximar-mcp-server-hosting, group 5)
-AXIMAR_TAG=tools-v0.8.0
-AXIMAR_COMMIT=1b2ad88fca97be9a9bca9698cd767e27aee23e31
+# Built from source at a pinned commit: master after cmsd2/aximar#152, for
+# --stateless and evaluate_cells, until a tools release has them (and Linux
+# binaries for glibc 2.34; the earlier ones need 2.39)
+AXIMAR_COMMIT=33a5f09b7edcb9ce553ec9c22c597595e4e10da8
 RUST=1.100.1
 # Bump when this script's layout changes, to rebuild existing installations
 FORMAT=1
@@ -45,7 +45,8 @@ if [ "$ENABLED" != on ]; then
   log "Maxima is off"
   exit 0
 fi
-ID="$VERSION-$(printf '%s' "$PACKAGES $FORMAT" | sha256sum | cut -c1-12)"
+# A new aximar commit makes a new installation, since builds can't move
+ID="$VERSION-$(printf '%s' "$PACKAGES $FORMAT $AXIMAR_COMMIT" | sha256sum | cut -c1-12)"
 
 # Remove every installation but the one in use, and the Rust toolchain
 tidy() {
@@ -156,8 +157,10 @@ tools() {
   fi
   "$M/rust/bin/rustup" toolchain install --profile minimal "$RUST" > /dev/null
   rm -rf aximar
-  git clone -q --depth 1 --branch "$AXIMAR_TAG" https://github.com/cmsd2/aximar.git
-  [ "$(git -C aximar rev-parse HEAD)" = "$AXIMAR_COMMIT" ] || { log "ERROR $AXIMAR_TAG isn't $AXIMAR_COMMIT"; return 1; }
+  git init -q aximar
+  git -C aximar fetch -q --depth 1 https://github.com/cmsd2/aximar.git "$AXIMAR_COMMIT"
+  git -C aximar checkout -q FETCH_HEAD
+  [ "$(git -C aximar rev-parse HEAD)" = "$AXIMAR_COMMIT" ] || { log "ERROR aximar isn't at $AXIMAR_COMMIT"; return 1; }
   (cd aximar && "$M/rust/bin/cargo" "+$RUST" build -q --release -p aximar-mcp > "$B/src/aximar.log" 2>&1) \
     || { tail -20 "$B/src/aximar.log"; return 1; }
   cp aximar/target/release/aximar-mcp "$B/bin/"

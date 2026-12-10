@@ -196,6 +196,107 @@ def text_of_error(reply: dict[str, Any]) -> str:
     return str(result(reply).get("error", ""))
 
 
+def maxima(c, *codes: str, ids: list[str] | None = None) -> tuple[dict[str, Any], float]:
+    ids = ids or [f"c{i}" for i in range(len(codes))]
+    reply, took = c.call("maxima_evaluate", cells=[{"id": i, "code": code} for i, code in zip(ids, codes, strict=True)])
+    return reply, took
+
+
+@scenario("maxima-state")
+def _(c):
+    reply, took = maxima(c, "f(x) := x^2$", "integrate(f(x), x, 0, 1);")
+    r = result(reply)
+    return r.get("text") == "1/3" and r.get("id") == "c1", f"{r.get('text')!r} latex={r.get('latex')!r} in {took:.2f}s"
+
+
+@scenario("maxima-no-state-between-calls")
+def _(c):
+    maxima(c, "x: 5$", ids=["s1"])
+    r = result(maxima(c, "x;", ids=["s2"])[0])
+    return r.get("text") == "x", repr(r.get("text"))
+
+
+@scenario("maxima-first-failure")
+def _(c):
+    r = result(maxima(c, "1/0;", "2;", ids=["bad", "after"])[0])
+    return r.get("ok") is False and r.get("id") == "bad", f"{r.get('id')}: {str(r.get('error'))[:80]}"
+
+
+@scenario("maxima-labels")
+def _(c):
+    r = result(maxima(c, "10;", "5;", "%o1 + %;")[0])
+    return r.get("text") == "15", repr(r.get("text"))
+
+
+@scenario("maxima-append")
+def _(c):
+    base = [f"a{i}: {i}$" for i in range(8)]
+    ids = [f"append-{i}" for i in range(9)]
+    first = result(maxima(c, *base, ids=ids[:8])[0])
+    reply, took = maxima(c, *base, "a3 + a7;", ids=ids)
+    r = result(reply)
+    ok = r.get("text") == "10" and r.get("reused_cells") == 8
+    return ok, f"reused {r.get('reused_cells')} of 9 in {took:.2f}s (first call reused {first.get('reused_cells')})"
+
+
+@scenario("maxima-plot2d")
+def _(c):
+    r = result(maxima(c, "plot2d(sin(x), [x, 0, 6])$")[0])
+    svg = (r.get("plot") or {}).get("svg", "")
+    return svg.lstrip().startswith("<") and "svg" in svg[:400], f"{len(svg)} bytes of SVG"
+
+
+@scenario("maxima-ax-plots")
+def _(c):
+    r = result(maxima(c, "ax_draw2d(explicit(sin(x), x, 0, 6))$")[0])
+    plotly = (r.get("plot") or {}).get("plotly")
+    return isinstance(plotly, dict) and "data" in plotly, f"keys {sorted(plotly) if isinstance(plotly, dict) else r}"
+
+
+@scenario("maxima-package")
+def _(c):
+    r = result(maxima(c, "fullsimp(sin(x)^2 + cos(x)^2);")[0])
+    return r.get("text") == "1", repr(r.get("text"))
+
+
+@scenario("maxima-timeout")
+def _(c):
+    reply, took = maxima(c, "for i thru 10^12 do 1$", ids=["slow"])
+    r = result(reply)
+    after = result(maxima(c, "2 + 2;", ids=["after-slow"])[0])
+    return r.get("ok") is False and after.get(
+        "text"
+    ) == "4", f"{took:.0f}s: {str(r.get('error'))[:80]}; next {after.get('text')}"
+
+
+@scenario("maxima-docs")
+def _(c):
+    r = result(c.call("maxima_docs", query="integrate")[0])
+    names = [item.get("name") for item in r.get("results", []) if isinstance(item, dict)]
+    return "integrate" in names, f"{names[:5]}"
+
+
+@scenario("maxima-packages")
+def _(c):
+    r = result(c.call("maxima_packages", query="fullsimp")[0])
+    return "fullsimp" in r.get("installed", []), json.dumps(r)[:120]
+
+
+@scenario("maxima-isolation-system")
+def _(c):
+    # aximar-mcp's safety gate refuses system() before the firewall matters
+    reply, _ = maxima(c, 'system("curl -sS -m 5 https://example.com");')
+    text = json.dumps(result(reply))
+    return bool(reply.get("isError")) and "blocked" in text, text[:160]
+
+
+@scenario("maxima-isolation-environment")
+def _(c):
+    code = '[?maxima\\-getenv("AWS_ACCESS_KEY_ID"), ?maxima\\-getenv("AWS_SESSION_TOKEN"), ?maxima\\-getenv("PATH")];'
+    text = result(maxima(c, code)[0]).get("text", "")
+    return text.startswith("[false,false,") and "/opt/lean/maxima" in text, text[:160]
+
+
 EVAL_NETWORK = """#eval show IO Unit from do
   let out ← IO.Process.output { cmd := "curl", args := #["-sS", "-m", "5", "URL"] }
   IO.println s!"exit={out.exitCode} out={out.stdout.take 80} err={out.stderr.take 120}\""""

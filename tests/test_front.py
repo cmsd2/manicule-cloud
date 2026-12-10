@@ -13,6 +13,12 @@ from manicule_front.instance import InstanceControl
 from manicule_front.tools import LeanTools
 
 
+@pytest.fixture(autouse=True)
+def maxima_off(monkeypatch):
+    """These tests are about Lean; test_maxima_front.py turns Maxima on."""
+    monkeypatch.setenv("MAXIMA", "off")
+
+
 class Clock:
     def __init__(self) -> None:
         self.now = 1_000_000.0
@@ -94,7 +100,7 @@ class TestProtocol:
 
     def test_tools_list(self):
         tools = call(make_tools(FakeAws()), {"method": "tools/list"})["result"]["tools"]
-        assert [t["name"] for t in tools] == ["lean_check", "lean_verify", "lean_search", "lean_status"]
+        assert [t["name"] for t in tools] == ["lean_check", "lean_verify", "lean_search", "lean_status"]  # Maxima off
         assert all(t["description"] and t["inputSchema"]["type"] == "object" for t in tools)
 
     def test_ping(self):
@@ -244,7 +250,11 @@ class TestFailureReason:
     def test_status_carries_the_reason(self):
         aws = FakeAws("running", health=["failed"])
         result = call(make_tools(aws), {"method": "tools/call", "params": {"name": "lean_status"}})["result"]
-        assert result["structuredContent"] == {"state": "failed", "detail": "The imports aren't loaded"}
+        assert result["structuredContent"] == {
+            "state": "failed",
+            "detail": "The imports aren't loaded",
+            "maxima": "off",
+        }
 
     def test_check_error_carries_the_reason(self):
         aws = FakeAws("running", health=["failed"])
@@ -302,6 +312,7 @@ class TestSearch:
             "state": "ready",
             "search": "unavailable",
             "semantic_search": {"state": "off"},
+            "maxima": "off",
         }
 
 

@@ -1,11 +1,11 @@
 # manicule-cloud
 
-A Lean 4 and Mathlib checking service for
-[Manicule](https://github.com/Kombuchameister/Manicule)'s assistant, or any
-MCP client, that you deploy into your own AWS account. It scales to zero:
-while nobody uses it, only its disk costs money.
+A Lean 4 and Mathlib checking service, with the Maxima computer algebra
+system, for [Manicule](https://github.com/Kombuchameister/Manicule)'s
+assistant, or any MCP client, that you deploy into your own AWS account. It
+scales to zero: while nobody uses it, only its disk costs money.
 
-The service offers four MCP tools:
+The service offers these MCP tools:
 
 - `lean_check`: does this Lean code compile against Mathlib? Returns Lean's
   messages and the goals left at each `sorry`.
@@ -17,6 +17,11 @@ The service offers four MCP tools:
   by what they say.
 - `lean_status`: is the service stopped, starting, installing or ready? Also
   starts it, so a client can warm it up when a session begins.
+- `maxima_evaluate`: run Maxima on a note's cells and return the last cell's
+  value, as text and LaTeX, with any plot. Appending a cell to a note costs
+  only that cell.
+- `maxima_docs` and `maxima_packages`: Maxima's function documentation and
+  the packages it has.
 
 Checks run against `Mathlib.Tactic` and
 `Mathlib.Analysis.SpecialFunctions.Integrals.Basic`, or all of Mathlib on
@@ -77,6 +82,9 @@ Pass settings with `-c name=value` (defaults are in `cdk.json`):
 | `leanVersion` | `v4.36.0` | a Mathlib release tag |
 | `maxRunningHours` | 8 | 1 to 24: alert when the instance has run this long |
 | `alertEmail` | none | an address to subscribe to the alert topic |
+| `maxima` | `on` | `off` leaves Maxima out entirely |
+| `maximaPackages` | `ax-plots,fullsimp,polyfit` | packages from the [mxpm index](https://github.com/cmsd2/maxima-package-index), installed once and loaded in every session |
+| `maximaVersion` | `5.50.0` | a Maxima release the installer has a checksum for |
 | `openaiKeyParameter` | none | the name of a SecureString SSM parameter holding an OpenAI API key; turns on semantic search |
 
 For example, a faster disk:
@@ -87,6 +95,19 @@ AWS_PROFILE=my-profile AWS_REGION=eu-west-1 cdk deploy --all -c volumeThroughput
 
 The instance type and the disk's throughput and size change in place. A new
 `leanVersion` takes effect when the instance next starts, and reinstalls.
+
+### Maxima
+
+After Lean's installation, the instance builds Maxima from source (SBCL,
+Maxima, gnuplot and aximar-mcp, at pinned versions), installs the whitelisted
+packages with mxpm, and saves a Maxima image with them loaded: about 10
+minutes and 255 MB, once. `lean_status` reports `maxima: installing`
+meanwhile, and Lean works as usual. A changed `maximaPackages` or
+`maximaVersion` builds a new installation next to the old one, which keeps
+serving until the new one passes its check.
+
+Maxima runs as its own user, with no network, no credentials and a memory
+cap, behind aximar-mcp on port 8081, which only the forwarder can reach.
 
 ### Semantic search
 
@@ -154,6 +175,7 @@ The profile's credentials need the stack's invoke policy.
   address at $0.005 an hour. It stops after `idleMinutes` with no requests.
 - **Semantic search, if turned on:** about $0.40 once per Mathlib version,
   paid to OpenAI (see above). No standing charge.
+- **Maxima:** no standing charge beyond its 255 MB on the data volume.
 
 ## Runbook
 
@@ -179,8 +201,10 @@ aws cloudformation describe-stacks --stack-name ManiculeCloudLeanStack --query '
 - **The instance** (`InstanceLogGroup`): a stream per file and instance:
   `<instance>/boot` (each boot, including installation), `<instance>/server`
   (the Lean server), `<instance>/unpack`, `<instance>/idle`,
-  `<instance>/index` (building `lean_search`'s index) and `<instance>/embed`
-  (semantic search's embedding job, one line per run with the coverage).
+  `<instance>/index` (building `lean_search`'s index), `<instance>/embed`
+  (semantic search's embedding job, one line per run with the coverage),
+  `<instance>/maxima` (installing Maxima) and `<instance>/maxima-server`
+  (aximar-mcp).
   Errors start with `ERROR`.
 
   ```bash
@@ -210,7 +234,11 @@ Then, on the instance:
 - `sudo rm -r /opt/lean/search && sudo systemctl start lean-index` rebuilds
   `lean_search`'s index (about 8 minutes);
 - `sudo systemctl start lean-embed` runs the embedding job now, and
-  `sudo tail /var/log/manicule/embed.log` shows its progress.
+  `sudo tail /var/log/manicule/embed.log` shows its progress;
+- `sudo systemctl restart maxima-server` restarts aximar-mcp and its Maxima
+  sessions;
+- `sudo rm /opt/lean/maxima/current && sudo systemctl start maxima-install`
+  reinstalls Maxima (about 10 minutes; Maxima is unavailable meanwhile).
 
 To stop the instance at once:
 

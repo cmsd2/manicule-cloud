@@ -15,7 +15,7 @@ Version: service 0.1.0 (`serverInfo.version`).
 ## 1. What the service does
 
 Each user deploys their own copy into their own AWS account. It checks Lean 4
-code against Mathlib:
+code against Mathlib, and runs the Maxima computer algebra system:
 
 - `lean_check`: does this Lean code compile? Returns Lean's errors, warnings
   and the goals left at each `sorry`.
@@ -24,6 +24,9 @@ code against Mathlib:
 - `lean_search`: which Mathlib names contain these fragments? Returns each
   name with its statement, in milliseconds.
 - `lean_status`: is the service ready? Also starts it.
+- `maxima_evaluate`: run Maxima on a note's cells and return the last cell's
+  result, with any plot.
+- `maxima_docs` and `maxima_packages`: Maxima's documentation and packages.
 
 It runs on a server that is stopped while idle. **The first request after a
 pause takes 15 to 30 seconds** while the server starts; later requests take
@@ -206,6 +209,7 @@ Result (`structuredContent`):
 | `state` | string | `stopped`, `starting`, `stopping`, `installing`, `ready` or `failed` |
 | `detail` | string, optional | For `failed`, the server's reason (for example "Importing failed: …"); otherwise a note such as "Started the instance" |
 | `search` | string, only with `ready` | Whether `lean_search` can answer: `ready`, `building` (the index is being built, about 10 minutes after an install or upgrade) or `unavailable` (it wasn't built; the deployment's owner is alerted) |
+| `maxima` | string | Maxima's own state, which doesn't wait for Lean: `off` (this deployment has no Maxima), `stopped`, `starting`, `stopping`, `installing` (about 10 minutes after the first deployment or a Maxima change), `ready` or `failed` |
 | `semantic_search` | object, only with `ready` | `{"state": "off"}` when the deployment has no OpenAI key, so `query` is refused; `{"state": "loading"}` for the few seconds after a start while the server loads its vectors; otherwise `{"state": "on", "coverage": 0.34}`, the fraction of constants `query` can find so far (it rises while the service runs, until 1) |
 
 - `starting`: the server is booting or loading Lean (15 to 30 seconds).
@@ -412,6 +416,84 @@ A `verified` result means Lean's kernel accepted the proof of the statement
 *as written*. It doesn't mean the statement says what the user meant: show
 the statement next to the result so the user can judge that.
 
+### maxima_evaluate
+
+Runs Maxima on a list of cells, in order, and returns the last cell's result.
+Present only where `lean_status` doesn't report `maxima` as `off`.
+
+**The note is the notebook.** Each call starts from a fresh Maxima that runs
+only the call's cells, so send every cell the result depends on, typically
+the note's earlier Maxima cells. The service keeps the sessions of recent
+calls: a call whose cells begin with the same ids and code as an earlier
+call's runs only the cells after them (`reused_cells` says how many it
+skipped). Appending a cell to a note therefore costs only that cell. Changing
+an earlier cell's code, or its id, replays from there.
+
+Arguments:
+
+```json
+{"cells": [{"id": "a", "code": "f(x) := x^2$"},
+           {"id": "b", "code": "integrate(f(x), x, 0, 1);"}]}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `cells` | array of 1 to 200 | Each `{"id", "code"}`: an id of 1 to 100 characters, unique in the list and stable while the note exists (use the cell's id in the note), and Maxima input. At most 64 KB of code in all |
+
+Labels follow the list: `%oN` means the output of the Nth cell, and a bare
+`%` the output of the nearest cell above that has one. End a cell with `$`
+to run it without showing its value.
+
+Result (`structuredContent`):
+
+```json
+{"id": "b", "ok": true, "text": "1/3", "latex": "{{1}\\over{3}}", "elapsed_s": 0.002, "reused_cells": 1}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | The cell this result belongs to: the last one, or the first that failed |
+| `ok` | boolean | `false` if that cell failed; later cells didn't run |
+| `text` | string | The value in Maxima's one-line form, such as `1/3` |
+| `latex` | string, optional | The value as LaTeX, for display |
+| `output` | string, optional | What the cell printed, when that differs from its value |
+| `error` | string, with `ok: false` | Maxima's error, such as `expt: undefined: 0 to a negative exponent.` |
+| `plot` | object, optional | `{"svg": "<svg …>"}` from `plot2d`, or `{"plotly": {…}}` (a Plotly figure: `data` and `layout`) from ax-plots' `ax_draw2d` and friends |
+| `plot_error` | string, optional | Why a plot was left out (over 2 MB) |
+| `elapsed_s` | number | Maxima's own time for the cells it ran |
+| `reused_cells` | integer | Leading cells a kept session had already run |
+
+A cell is stopped after 60 seconds, with an error saying so; the next call
+works normally. Calls that start the service wait for Maxima only, not for
+Lean: a first call after a stop takes about 17 seconds, later ones about
+0.3 seconds plus Maxima's own time, and a fresh list of 20 cells about 1.2
+seconds.
+
+Maxima runs isolated: no network, no credentials, capped memory. Functions
+that reach outside it, such as `system`, `batch` and `writefile`, are
+refused with a service error saying they are blocked.
+
+### maxima_docs
+
+Searches Maxima's function documentation without running Maxima.
+
+Arguments: `{"query": "integrate"}` to search, or `{"function": "integrate"}`
+for one function's documentation (one of the two).
+
+Result: `{"results": [{"name", "signature", "description", …}, …]}` for a
+query, or `{"function": "integrate", "documentation": {…}}`.
+
+### maxima_packages
+
+Lists the packages Maxima has here.
+
+Arguments: `{"query": "distrib"}` (optional).
+
+Result: `{"installed": ["ax-plots", "fullsimp", "polyfit"], "share_packages":
+[{…}, …]}`. `installed` are this deployment's packages, already loaded in
+every session; `share_packages` are Maxima's own, which a cell loads with
+`load("name")$`.
+
 ## 7. Lifecycle and recommended client behaviour
 
 The service is stopped after a period with no requests (30 minutes by
@@ -457,16 +539,18 @@ Service errors by `state`:
 | `timeout` | Not ready within 90 seconds | Retry after 5 seconds |
 | `starting` | The server is still loading | Retry after 5 seconds |
 | `indexing` | `lean_search` only: the index is being built after an install or upgrade (about 10 minutes) | Fall back to searching with `lean_check`, or try again later |
+| `off` | Maxima tools only: this deployment has no Maxima | Don't offer Maxima |
+| `failed` | The service is broken; `error` includes the server's reason | Show an error; don't retry in a loop |
+| missing | The arguments were refused (for example `code` isn't a string or is over 64 KB, a search fragment has a space, or a Maxima cell calls a blocked function), or the service couldn't be reached | Show `error`; retry only for "couldn't reach" |
 
 A `lean_search` with `query` on a deployment without semantic search is
 refused with no `state` and an `error` saying semantic search isn't
 configured: search with `queries` instead.
-| `failed` | The service is broken; `error` includes the server's reason | Show an error; don't retry in a loop |
-| missing | The arguments were refused (for example `code` isn't a string or is over 64 KB, or a search fragment has a space), or the service couldn't be reached | Show `error`; retry only for "couldn't reach" |
 
 Lean errors in the user's code are *not* errors at this layer: they are a
 normal `lean_check` result with `ok: false`, or a `lean_verify` result with
-`verified: false`.
+`verified: false`. Likewise a Maxima error in a cell is a normal
+`maxima_evaluate` result with `ok: false`.
 
 ## 9. Using the tools from Manicule's assistant
 

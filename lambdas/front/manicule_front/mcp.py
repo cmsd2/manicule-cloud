@@ -3,6 +3,7 @@ JSON response, no sessions.  See the mcp-endpoint spec."""
 
 from __future__ import annotations
 
+import os
 from typing import Any, Protocol
 
 SERVER = {"name": "manicule-cloud-lean", "version": "0.1.0"}
@@ -107,6 +108,70 @@ TOOLS = [
     },
 ]
 
+MAXIMA_TOOLS = [
+    {
+        "name": "maxima_evaluate",
+        "description": "Run Maxima (computer algebra) on a list of cells, in order, and return the last cell's "
+        "result: its text, LaTeX, and a plot when it draws one (SVG from plot2d, Plotly JSON from ax-plots' "
+        "ax_draw2d and friends). Each call starts from a fresh Maxima that runs only these cells, so send the "
+        "cells a result depends on, such as a note's earlier cells; %oN means the Nth cell's output and a bare % "
+        "the output above. Appending a cell to a list sent before costs only the new cell. The first cell that "
+        "fails stops the list and its error comes back with its id. Use it to compute and to check algebra, "
+        "integrals, limits, solutions and the like rather than working them out by hand.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "cells": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 200,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "string", "minLength": 1, "maxLength": 100},
+                            "code": {"type": "string", "description": "Maxima input, such as integrate(x^2, x, 0, 1);"},
+                        },
+                        "required": ["id", "code"],
+                        "additionalProperties": False,
+                    },
+                    "description": "Cells with ids unique in the list, at most 64 KB of code in all",
+                }
+            },
+            "required": ["cells"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "maxima_docs",
+        "description": "Search Maxima's function documentation (query), or get one function's (function). "
+        "Doesn't run Maxima.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "minLength": 1, "maxLength": 200},
+                "function": {"type": "string", "minLength": 1, "maxLength": 200},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "maxima_packages",
+        "description": "List the Maxima packages this deployment installed, which every session has loaded, and "
+        'Maxima\'s share packages, which a cell loads with load("name"); with query, only those matching.',
+        "inputSchema": {
+            "type": "object",
+            "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 200}},
+            "additionalProperties": False,
+        },
+    },
+]
+
+
+def listed_tools() -> list[dict[str, Any]]:
+    """The tools to offer: the Maxima ones only while Maxima is on."""
+    return TOOLS + (MAXIMA_TOOLS if os.environ.get("MAXIMA", "on") == "on" else [])
+
+
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS = -32700, -32600, -32601, -32602
 
 
@@ -137,17 +202,18 @@ def handle(message: Any, tools: Tools) -> dict[str, Any] | None:
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": SERVER,
-                "instructions": "Lean 4 and Mathlib checking. Call lean_status when a session starts to warm the "
-                "service (a cold start takes about 15 to 30 seconds), then lean_check or lean_verify.",
+                "instructions": "Lean 4 and Mathlib checking, and Maxima computer algebra. Call lean_status when a "
+                "session starts to warm the service (a cold start takes about 15 to 30 seconds), then lean_check, "
+                "lean_verify or maxima_evaluate.",
             },
         }
     if method == "ping":
         return {"jsonrpc": "2.0", "id": id_, "result": {}}
     if method == "tools/list":
-        return {"jsonrpc": "2.0", "id": id_, "result": {"tools": TOOLS}}
+        return {"jsonrpc": "2.0", "id": id_, "result": {"tools": listed_tools()}}
     if method == "tools/call":
         name = params.get("name")
-        if name not in {tool["name"] for tool in TOOLS}:
+        if name not in {tool["name"] for tool in listed_tools()}:
             return error(id_, INVALID_PARAMS, f"Unknown tool: {name}")
         arguments = params.get("arguments") or {}
         if not isinstance(arguments, dict):

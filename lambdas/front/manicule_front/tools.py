@@ -11,6 +11,9 @@ from typing import Any
 from . import telemetry
 from .embedder import EmbedError, QueryEmbedder
 from .instance import InstanceControl
+from .maxima import MaximaTools
+from .maxima import Refused as MaximaRefused
+from .maxima import ServiceError as MaximaServiceError
 
 # Outcomes that mean the service let the caller down, not the Lean code
 SERVICE_FAILURES = {"not_ready", "failed", "unreachable", "starting", "error"}
@@ -73,6 +76,7 @@ class LeanTools:
     def __init__(self, control: InstanceControl, embedder: QueryEmbedder | None = None) -> None:
         self.control = control
         self.embedder = embedder
+        self.maxima = MaximaTools(control)
 
     def call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         began = time.monotonic()
@@ -129,6 +133,8 @@ class LeanTools:
                 "full_mathlib": bool(arguments.get("full_mathlib")),
             }
             return self.run("/verify", body)
+        if name in ("maxima_evaluate", "maxima_docs", "maxima_packages"):
+            return self.run_maxima(name, arguments)
         if name == "lean_search":
             problem = search_problem(arguments)
             if problem:
@@ -158,7 +164,33 @@ class LeanTools:
             result = text_result({**result["structuredContent"], "semantic_error": semantic_error})
         return result, outcome, state
 
+    def run_maxima(self, name: str, arguments: dict[str, Any]) -> tuple[dict[str, Any], str, str | None]:
+        waited = time.monotonic()
+        try:
+            if name == "maxima_evaluate":
+                result = self.maxima.evaluate(arguments)
+            elif name == "maxima_docs":
+                result = self.maxima.docs(arguments)
+            else:
+                result = self.maxima.packages(arguments)
+        except MaximaRefused as err:
+            return error_result(str(err)), "refused", None
+        except MaximaServiceError as err:
+            outcome = {"timeout": "not_ready", None: "unreachable", "off": "refused"}.get(err.state, err.state)
+            extra = {"state": err.state} if err.state else {}
+            return error_result(str(err), **extra), outcome or "unreachable", err.state
+        finally:
+            self.wait_ms = round((time.monotonic() - waited) * 1000)
+        return text_result(result), "answered", "ready"
+
     def status(self, start: bool) -> dict[str, Any]:
+        result = self.lean_status(start)
+        result_body = dict(result["structuredContent"])
+        # Maxima's own readiness: it doesn't wait for Lean's imports
+        result_body["maxima"] = self.maxima.state(start=False)
+        return text_result(result_body)
+
+    def lean_status(self, start: bool) -> dict[str, Any]:
         state = self.control.state()
         if state == "stopped":
             if start:
