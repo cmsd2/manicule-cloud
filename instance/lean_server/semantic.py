@@ -59,7 +59,10 @@ class Semantic:
         self.keys: list[bytes] = []
         self.rows: list[tuple[str, str]] = []
         self.stored = -1
-        self.checked = 0.0
+        # None until the first check: time.monotonic() starts near 0 at boot,
+        # so a 0.0 here held off the first load for RELOAD_SECONDS
+        self.checked: float | None = None
+        self.loaded = False
         # Loaded state, swapped whole
         self.matrix: Any = None
         self.row_of: list[int] = []
@@ -69,15 +72,19 @@ class Semantic:
     def status(self) -> dict[str, Any]:
         if not enabled():
             return {"state": "off"}
-        coverage = 0.0 if self.total == 0 else len(self.embedded) / self.total
-        return {"state": "on", "coverage": round(coverage, 2)}
+        if not self.loaded:
+            return {"state": "loading"}
+        return {"state": "on", "coverage": round(self.coverage(), 2)}
+
+    def coverage(self) -> float:
+        return 0.0 if self.total == 0 else len(self.embedded) / self.total
 
     def refresh(self, force: bool = False) -> None:
         """Reload the vectors if there are more, at most every RELOAD_SECONDS."""
         if not enabled() or not os.path.exists(paths.INDEX):
             return
         now = time.monotonic()
-        if not force and now - self.checked < RELOAD_SECONDS:
+        if not force and self.checked is not None and now - self.checked < RELOAD_SECONDS:
             return
         self.checked = now
         try:
@@ -116,6 +123,7 @@ class Semantic:
             self.matrix, self.row_of = matrix, row_of
             self.embedded = {self.rows[i][0] for i in row_of}
             self.total = len(self.rows)
+            self.loaded = True
 
     def nearest(self, vector: Any, count: int) -> list[tuple[str, str, float]]:
         """The count constants most similar to a normalised vector."""

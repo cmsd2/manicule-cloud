@@ -209,3 +209,59 @@ class TestServerStatements:
     @pytest.mark.parametrize("vectors", [[], ["AAAA"], "x"])
     def test_bad_vectors(self, service, vectors):
         assert service.run_search({"vectors": vectors})[0] == 400
+
+
+class TestAfterBoot:
+    """After a start from stopped, time.monotonic() reads seconds, not hours:
+    the first load must not wait for the reload interval."""
+
+    def test_first_refresh_loads_right_after_boot(self, instance, monkeypatch):
+        monkeypatch.setattr(semantic.time, "monotonic", lambda: 30.0)
+        s = semantic.Semantic()
+        assert s.status() == {"state": "loading"}
+        s.refresh()
+        assert s.status() == {"state": "on", "coverage": 0.75}
+
+    def test_later_refreshes_still_wait(self, instance, monkeypatch):
+        clock = [30.0]
+        monkeypatch.setattr(semantic.time, "monotonic", lambda: clock[0])
+        s = semantic.Semantic()
+        s.refresh()
+        store = embeddings.Store(paths.EMBED_DB)
+        store.add_vectors([(embeddings.key(*ROWS[3][:2]), unit(3).astype("<f2").tobytes())])
+        store.close()
+        clock[0] = 60.0
+        s.refresh()
+        assert s.status()["coverage"] == 0.75
+        clock[0] = 30.0 + semantic.RELOAD_SECONDS + 1
+        s.refresh()
+        assert s.status()["coverage"] == 1.0
+
+
+class TestSearchSaysWhenSemanticIsPartial:
+    @pytest.fixture
+    def service(self, instance, monkeypatch):
+        from lean_server import server
+
+        monkeypatch.setattr(paths, "INSTALLED", str(instance / "installed"))
+        monkeypatch.setattr(paths, "INDEX_BUILDING", str(instance / ".building"))
+        (instance / "installed").write_text("v4.36.0\n")
+        (instance / "config.json").write_text(json.dumps({"version": "v4.36.0", "openai_key_parameter": "/k"}))
+        return server.Service()
+
+    def vector(self) -> str:
+        return base64.b64encode(unit(0).astype("<f4").tobytes()).decode()
+
+    def test_still_loading(self, service):
+        status, body = service.run_search({"vectors": [self.vector()], "queries": [["sqrt"]]})
+        assert status == 200 and "still loading" in body["semantic_error"]
+        assert body["results"] == [["irrational_sqrt_two : Irrational √2"]]
+
+    def test_partial_coverage(self, service):
+        service.semantic.refresh(force=True)
+        status, body = service.run_search({"vector": self.vector()})
+        assert body["semantic_coverage"] == 0.75 and "semantic_error" not in body
+
+    def test_names_only_say_nothing(self, service):
+        status, body = service.run_search({"queries": [["sqrt"]]})
+        assert "semantic_error" not in body and "semantic_coverage" not in body

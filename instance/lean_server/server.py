@@ -140,6 +140,16 @@ class Service:
             result["results"] = [[f"{n} : {search.shorten(s)}" for n, s in hits] for hits in rows]
         if semantic_given and not semantic.enabled():
             return 400, {"error": "semantic search isn't configured for this deployment"}
+        if semantic_given:
+            # Say so when semantic matches are missing or partial: an empty
+            # list mustn't read as "nothing in Mathlib says this"
+            if not self.semantic.loaded:
+                result["semantic_error"] = (
+                    "Semantic search is still loading its vectors (a few seconds after the service starts); "
+                    "only name matches are shown"
+                )
+            elif self.semantic.coverage() < 1:
+                result["semantic_coverage"] = round(self.semantic.coverage(), 4)
         if vector_text is not None:
             vector = semantic.decode_vector(vector_text)
             if vector is None:

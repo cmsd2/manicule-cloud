@@ -206,7 +206,7 @@ Result (`structuredContent`):
 | `state` | string | `stopped`, `starting`, `stopping`, `installing`, `ready` or `failed` |
 | `detail` | string, optional | For `failed`, the server's reason (for example "Importing failed: …"); otherwise a note such as "Started the instance" |
 | `search` | string, only with `ready` | Whether `lean_search` can answer: `ready`, `building` (the index is being built, about 10 minutes after an install or upgrade) or `unavailable` (it wasn't built; the deployment's owner is alerted) |
-| `semantic_search` | object, only with `ready` | `{"state": "off"}` when the deployment has no OpenAI key, so `query` is refused; otherwise `{"state": "on", "coverage": 0.34}`, the fraction of constants `query` can find so far (it rises while the service runs, until 1) |
+| `semantic_search` | object, only with `ready` | `{"state": "off"}` when the deployment has no OpenAI key, so `query` is refused; `{"state": "loading"}` for the few seconds after a start while the server loads its vectors; otherwise `{"state": "on", "coverage": 0.34}`, the fraction of constants `query` can find so far (it rises while the service runs, until 1) |
 
 - `starting`: the server is booting or loading Lean (15 to 30 seconds).
 - `stopping`: it is shutting down after being idle; call again in a few
@@ -306,9 +306,18 @@ of the service's front pays a cold start, so separate calls sent at once
 cost more than one call with them all.
 
 Semantic search covers constants as the service embeds them; `lean_status`
-reports the coverage. If OpenAI can't embed the query, the result has the
-name matches and a `semantic_error` sentence; with `query` alone, it is a
-service error.
+reports the coverage. A result never leaves you to guess whether semantic
+matches are complete:
+
+- While coverage is below 1, the result has `semantic_coverage`, the
+  fraction covered: a missing lemma may simply not be embedded yet.
+- For a few seconds after the service starts, before it has loaded its
+  vectors, `matches` (or each list of `matches_by_statement`) is empty and
+  the result has a `semantic_error` sentence saying so, with the name
+  matches as usual.
+- If OpenAI can't embed the query, the result has the name matches and a
+  `semantic_error` sentence; with `query` or `statements` alone, it is a
+  service error.
 
 **Privacy.** The deployment sends `query`, and once each Mathlib statement,
 to OpenAI to be embedded, with its owner's key. A deployment with no key sends
