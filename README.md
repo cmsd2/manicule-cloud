@@ -276,3 +276,7 @@ uv run ruff check . && uv run ruff format --check . && shellcheck instance/*.sh
 The instance's code (`instance/`) runs on Amazon Linux 2023's Python 3.9 and
 uses only the standard library. The Lambdas (`lambdas/`) use Python 3.12
 and boto3.
+
+## Licence
+
+MIT, like Manicule. See `LICENSE`.
